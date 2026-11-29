@@ -281,8 +281,9 @@ class RunRepository:
                 )
                 return None
             connection.execute(
-                "UPDATE runs SET status = 'running', updated_at = ? WHERE user_id = ? AND id = ?",
-                (now_iso(), self.auth.user_id, run_id),
+                "UPDATE runs SET status = 'running', updated_at = ?, started_at = ? "
+                "WHERE user_id = ? AND id = ?",
+                (now_iso(), now_iso(), self.auth.user_id, run_id),
             )
             if worker_id:
                 updated = connection.execute(
@@ -335,6 +336,7 @@ class RunRepository:
     def finish(
         self, run_id, fencing_token, content, sources, retrieval_status, counts, map_result=None
     ) -> bool:
+        from app.observability.outcomes import business_outcome
         from app.retrieval.repository import visible_sources
 
         with self.database.connect(write=True) as connection:
@@ -361,12 +363,13 @@ class RunRepository:
             )
             connection.execute(
                 "UPDATE runs SET status = 'succeeded', tool_calls = ?, external_requests = ?, "
-                "llm_calls = ?, updated_at = ? WHERE user_id = ? AND id = ?",
+                "llm_calls = ?, updated_at = ?, business_outcome = ? WHERE user_id = ? AND id = ?",
                 (
                     counts["tool"],
                     counts["external"],
                     counts["llm"],
                     now_iso(),
+                    business_outcome(map_result, json.loads(run["workflow_json"])),
                     self.auth.user_id,
                     run_id,
                 ),

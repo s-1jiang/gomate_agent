@@ -53,6 +53,13 @@ def main():
     try:
         token = request("/api/v1/auth/login", method="POST", body=credentials)["access_token"]
         assert request("/api/v1/me")["username"] == credentials["username"]
+        metrics = request("/api/v1/observability/summary")
+        assert metrics["scope"] == "user" and metrics["runs"] == {}
+        try:
+            request("/internal/metrics")
+            raise AssertionError("Private metrics were exposed through the frontend")
+        except urllib.error.HTTPError as exc:
+            assert exc.code == 404
         session_id = request(
             "/api/v1/conversations", method="POST", body={"title": "Docker smoke"}
         )["id"]
@@ -84,6 +91,7 @@ def main():
         assert request("/api/v1/knowledge/documents") == []
         request(f"/api/v1/knowledge/documents/{doc['id']}", method="DELETE")
         print("PASS: frontend, proxy, auth, knowledge import, retrieval evidence and session scope")
+        print("PASS: owner-scoped metrics and private metrics blocked by frontend")
         if options.check_restart:
             print("PASS: SQLite knowledge and login survive backend container restart")
     finally:

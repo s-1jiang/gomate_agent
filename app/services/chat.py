@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import re
 import time
 
@@ -11,11 +12,14 @@ from app.db.repositories import RunRepository
 from app.integrations.amap import AMapClient
 from app.integrations.contracts import ChatMessage, LanguageModel
 from app.integrations.tavily import TavilyClient
+from app.observability.provider import record_run
+from app.observability.repository import ObservationRepository
 from app.retrieval.repository import KnowledgeRepository
 from app.tools.budget import RunBudget
 from app.workflows.supervisor import SupervisorWorkflow
 
 REFERENCE = re.compile(r"\[R\d+\]")
+logger = logging.getLogger("gomate.runs")
 SYSTEM_PROMPT = """你是逛搭，使用朴实、清楚的语言回答用户，可以进行普通文字问答和出行咨询。
 直接回答当前问题，先给结果，少写铺垫、重复总结和无关说明，简单问题用几句话回答。
 除非用户主动询问技术细节，不解释模型、API、工具调用、多智能体分工、检索或审查校验过程。
@@ -159,7 +163,8 @@ class ChatService:
             llm=self.settings.max_llm_calls_per_run,
         )
         fencing = run["fencing_token"]
-        task = asyncio.create_task(self._answer(repository, auth, run, budget))
+        with record_run(ObservationRepository(self.database), run_id):
+            task = asyncio.create_task(self._answer(repository, auth, run, budget))
         key = (auth.user_id, run_id)
         self.tasks[key] = task
         try:
@@ -196,8 +201,9 @@ class ChatService:
             if exc.code == "CANCELLED" and time.time() >= run["deadline"]:
                 exc = AppError("RUN_TIMEOUT", "任务已超时", 408)
             await asyncio.to_thread(repository.fail, run_id, fencing, exc, budget.counts)
-        except Exception:
+        except Exception as exc:
             # Neither provider bodies nor private prompts are logged or sent to the browser.
+            logger.error("run_failed run_id=%s exception_type=%s", run_id, type(exc).__name__)
             await asyncio.to_thread(
                 repository.fail,
                 run_id,

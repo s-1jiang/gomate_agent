@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from app.core.config import Settings
 from app.core.errors import AppError
+from app.observability.provider import observe_provider
 from app.planning.places import air_distance
 from app.schemas.itinerary import RouteObservation
 from app.schemas.maps import SearchArguments
@@ -56,6 +57,7 @@ class AMapClient:
                 break
         return places[:requested]
 
+    @observe_provider("amap", "places")
     async def _search_page(
         self, *, keyword: str, city: str, limit: int, budget: RunBudget, center=None, page=1
     ):
@@ -164,6 +166,7 @@ class AMapClient:
         except (ValueError, TypeError) as exc:
             raise AppError("INVALID_MAP_OUTPUT", "高德返回格式不合法", 502) from exc
 
+    @observe_provider("amap", "route")
     async def get_route(self, *, origin, destination, mode, departure_at, budget):
         endpoints = {"walking": "walking", "driving": "driving", "transit": "transit/integrated"}
         if mode not in endpoints or any(

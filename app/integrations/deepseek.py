@@ -6,6 +6,7 @@ import httpx
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.integrations.contracts import ChatMessage
+from app.observability.provider import observe_provider, record_usage
 from app.tools.budget import RunBudget
 
 logger = logging.getLogger(__name__)
@@ -60,6 +61,7 @@ class DeepSeekClient:
         self.settings = settings
         self.transport = transport
 
+    @observe_provider("deepseek", "completion")
     async def complete(
         self, messages: list[ChatMessage], budget: RunBudget, *, json_mode: bool = False
     ) -> str:
@@ -108,6 +110,7 @@ class DeepSeekClient:
                     raise AppError(
                         "INVALID_PROVIDER_RESPONSE", "DeepSeek 接口未返回有效 JSON，请稍后重试", 502
                     ) from exc
+                record_usage(payload.get("usage") if isinstance(payload, dict) else None)
                 try:
                     content = completion_content(payload)
                 except AppError as exc:

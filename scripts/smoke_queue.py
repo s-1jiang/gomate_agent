@@ -19,6 +19,7 @@ from app.core.config import Settings
 from app.db.database import Database
 from app.jobs.broker import RabbitBroker
 from app.main import create_app
+from app.observability.provider import observe_provider, record_usage
 from app.services.chat import ChatService
 from app.worker import QueueWorker
 
@@ -41,6 +42,7 @@ async def worker_process(directory, queue):
     database = Database(config.database_path)
 
     class Model:
+        @observe_provider("deepseek", "completion")
         async def complete(self, prompt, budget, **kwargs):
             await budget.reserve("llm")
             await budget.reserve("external")
@@ -49,6 +51,7 @@ async def worker_process(directory, queue):
             (Path(directory) / "entered").touch()
             while not (Path(directory) / "release").exists():
                 await asyncio.sleep(0.05)
+            record_usage({"prompt_tokens": 10, "completion_tokens": 5})
             return json.dumps({"kind": "answer", "answer": "QUEUED_RESULT"})
 
     worker = QueueWorker(database, config, service=ChatService(database, config, Model()))
@@ -129,11 +132,18 @@ def main():
                 assert second.get(status_path, headers=headers).json()["llm_calls"] == 1
             with TestClient(create_app(config)) as third:
                 assert third.get(path, headers=headers).json()[-1]["content"] == "QUEUED_RESULT"
+                diagnostics = third.get(
+                    f"/api/v1/runs/{run_id}/diagnostics", headers=headers
+                ).json()
+                assert diagnostics["business_outcome"] == "answer"
+                assert len(diagnostics["provider_operations"]) == 1
+                assert diagnostics["provider_operations"][0]["input_tokens"] == 10
             print("PASS: durable RabbitMQ delivery across API restart and delayed worker start")
             print(
                 "PASS: independent worker, persisted recovery, duplicate delivery "
                 "and one generation"
             )
+            print("PASS: worker observations survive API restart without duplicates")
         finally:
             if child:
                 child.terminate()

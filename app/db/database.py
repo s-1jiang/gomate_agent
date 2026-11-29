@@ -9,11 +9,11 @@ class Database:
         self.path = path
 
     @contextmanager
-    def connect(self, *, write: bool = False) -> Iterator[sqlite3.Connection]:
-        connection = sqlite3.connect(self.path, timeout=5, isolation_level=None)
+    def connect(self, *, write: bool = False, timeout: float = 5) -> Iterator[sqlite3.Connection]:
+        connection = sqlite3.connect(self.path, timeout=timeout, isolation_level=None)
         connection.row_factory = sqlite3.Row
         connection.execute("PRAGMA foreign_keys = ON")
-        connection.execute("PRAGMA busy_timeout = 5000")
+        connection.execute(f"PRAGMA busy_timeout = {max(1, int(timeout * 1000))}")
         try:
             connection.execute("BEGIN IMMEDIATE" if write else "BEGIN")
             yield connection

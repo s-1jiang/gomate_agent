@@ -61,6 +61,8 @@ Docker 通过 RabbitMQ 和独立 Worker 执行任务，API 重启与网页会话
 - 高德城市关键词搜索、真实 POI/GCJ-02 坐标来源、地点列表与按需加载的地图标记。
 - TXT/Markdown 文本资料入库，用户/会话范围隔离，关键词检索与可展开的来源标签。
 - 不依赖外部密钥的单元、API、隔离和供应商协议测试。
+- 120 条版本化评测场景，模拟/真实 API 分开运行，输出 JSON/Markdown 报告；CI 执行模拟回归。
+- 统一错误分类、持久化任务/供应商观测、个人诊断接口及受保护的内部指标，详见 [评测与指标](docs/EVALUATION_AND_METRICS.md)。
 - React 页面：注册登录、城市选择、会话搜索/切换/删除确认、消息草稿、运行状态及取消；适配手机与桌面。
 - 前后端 Dockerfile、Nginx 同源代理、健康检查、只读容器和持久化数据卷。
 
@@ -117,11 +119,11 @@ app/
   jobs/                    RabbitMQ、事务 Outbox 与任务归属/心跳
   worker.py                独立任务消费者入口
   mcp_servers/ web/        后续协议及页面入口
-  observability/           脱敏请求日志
+  observability/           错误分类、持久化观测与受保护的指标
 tests/                     unit、integration、isolation、mcp
 frontend/                  React / TypeScript / Vite 页面与测试
 scripts/                   Docker 联调与持久化冒烟
-eval/                      后续场景评测的目录约定
+eval/                      版本化数据集、模拟/真实运行器与客观评分
 docs/                      供应商设计与当前实施状态
 data/                      本地运行数据，不进入 Git
 ```
@@ -129,9 +131,10 @@ data/                      本地运行数据，不进入 Git
 ## 检查
 
 ```powershell
-.\.venv\Scripts\python.exe -m ruff check app tests
-.\.venv\Scripts\python.exe -m ruff format --check app tests
+.\.venv\Scripts\python.exe -m ruff check app tests eval
+.\.venv\Scripts\python.exe -m ruff format --check app tests eval
 .\.venv\Scripts\python.exe -m pytest
+.\.venv\Scripts\python.exe -m eval.runner --mode mock --split dev --output-dir eval/reports/dev
 .\.venv\Scripts\python.exe -m pip check
 cd frontend
 npm.cmd test

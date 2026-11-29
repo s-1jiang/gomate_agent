@@ -1,8 +1,9 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, computed_field, field_validator
 
+from app.observability.errors import classify_error
 from app.schemas.maps import MapSearchResult, WorkflowEvent
 
 
@@ -111,3 +112,13 @@ class RunOut(BaseModel):
     created_at: datetime
     updated_at: datetime
     workflow_events: list[WorkflowEvent] = Field(default_factory=list)
+
+    @computed_field
+    @property
+    def error_category(self) -> str | None:
+        return classify_error(self.error_code).category if self.error_code else None
+
+    @computed_field
+    @property
+    def error_origin(self) -> str | None:
+        return classify_error(self.error_code).origin if self.error_code else None

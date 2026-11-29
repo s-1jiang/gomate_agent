@@ -6,6 +6,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from app.core.errors import AppError
+from app.observability.provider import observe_provider
 from app.schemas.itinerary import WebEvidence
 
 
@@ -31,6 +32,7 @@ class TavilyClient:
     def __init__(self, settings, *, transport=None):
         self.settings, self.transport = settings, transport
 
+    @observe_provider("tavily", "research")
     async def research(self, *, place, city, budget):
         key = self.settings.tavily_api_key.get_secret_value()
         if not key:

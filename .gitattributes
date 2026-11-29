@@ -1,1 +1,3 @@
 * text=auto eol=lf
+eval/datasets/*.jsonl text eol=lf
+eval/datasets/manifest.json text eol=lf

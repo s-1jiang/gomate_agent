@@ -18,6 +18,7 @@ class Settings(BaseSettings):
     token_ttl_seconds: int = Field(default=86400, ge=60)
     remember_token_ttl_seconds: int = Field(default=2592000, ge=60, le=7776000)
     auth_cookie_secure: bool = False
+    observability_token: SecretStr = SecretStr("")
     task_execution_mode: Literal["inline", "queue"] = "inline"
     rabbitmq_host: str = "127.0.0.1"
     rabbitmq_port: int = Field(default=5672, ge=1, le=65535)

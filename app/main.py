@@ -16,7 +16,9 @@ from app.db.repositories import interrupt_pending_runs
 from app.integrations.deepseek import DeepSeekClient
 from app.integrations.map_style import MapStyleProxy
 from app.jobs.dispatcher import QueueDispatcher
+from app.observability.errors import classify_error
 from app.observability.http import request_context
+from app.observability.router import router as observation_router
 from app.services.chat import ChatService
 
 
@@ -53,10 +55,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.middleware("http")(request_context)
 
     def error_response(request: Request, code: str, message: str, status: int, details=None):
+        classification = classify_error(code, status)
         error = {
             "code": code,
             "message": message,
             "request_id": getattr(request.state, "request_id", None),
+            "category": classification.category,
+            "origin": classification.origin,
         }
         if details is not None:
             error["details"] = details
@@ -109,6 +114,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     application.include_router(router)
     application.include_router(maps_router)
+    application.include_router(observation_router)
     return application
 
 
