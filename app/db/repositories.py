@@ -1,5 +1,6 @@
 import hashlib
 import json
+import math
 import sqlite3
 import time
 from datetime import UTC, datetime
@@ -60,10 +61,15 @@ class AuthRepository:
             keys = [(hashlib.sha256(key.encode()).hexdigest(), limit) for key, limit in limits]
             for key, limit in keys:
                 row = connection.execute(
-                    "SELECT attempts FROM login_limits WHERE key = ?", (key,)
+                    "SELECT attempts, expires_at FROM login_limits WHERE key = ?", (key,)
                 ).fetchone()
                 if row and row["attempts"] >= limit:
-                    raise AppError("RATE_LIMITED", "登录尝试过于频繁，请稍后重试", 429)
+                    raise AppError(
+                        "RATE_LIMITED",
+                        "登录尝试过于频繁，请稍后重试",
+                        429,
+                        retry_after=max(1, math.ceil(row["expires_at"] - now)),
+                    )
             for key, _ in keys:
                 connection.execute(
                     "INSERT INTO login_limits(key, attempts, expires_at) VALUES (?, 1, ?) "
@@ -165,9 +171,19 @@ class RunRepository:
         self.database = database
         self.auth = auth
 
-    def accept(self, session_id: str, client_id: str, content: str, settings: Settings):
+    def accept(
+        self,
+        session_id: str,
+        client_id: str,
+        content: str,
+        settings: Settings,
+        *,
+        address: str | None = None,
+    ):
+        from app.security.admission import AdmissionLimiter, admission_transaction
+
         now, timestamp = time.time(), now_iso()
-        with self.database.connect(write=True) as connection:
+        with admission_transaction(self.database, settings) as connection:
             require_conversation(connection, self.auth, session_id)
             previous = connection.execute(
                 "SELECT m.content, r.* FROM messages m JOIN runs r ON r.message_id = m.id "
@@ -197,6 +213,7 @@ class RunRepository:
             ).fetchone()[0]
             if active >= settings.max_active_runs_per_user:
                 raise AppError("RUN_LIMIT_EXCEEDED", "活跃任务数量已达上限", 429)
+            AdmissionLimiter.reserve_run(connection, settings, self.auth.user_id, address, now=now)
             message_id, run_id = str(uuid4()), str(uuid4())
             deadline = now + settings.run_timeout_seconds
             connection.execute(

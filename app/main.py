@@ -12,13 +12,15 @@ from app.core.browser_session import SESSION_COOKIE, clear_browser_session
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.db.database import Database
-from app.db.repositories import interrupt_pending_runs
+from app.db.repositories import AuthRepository, interrupt_pending_runs
 from app.integrations.deepseek import DeepSeekClient
 from app.integrations.map_style import MapStyleProxy
 from app.jobs.dispatcher import QueueDispatcher
 from app.observability.errors import classify_error
 from app.observability.http import request_context
 from app.observability.router import router as observation_router
+from app.security.client_address import ClientAddressResolver
+from app.services.auth import AuthService
 from app.services.chat import ChatService
 
 
@@ -51,10 +53,14 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.settings = config
     application.state.database = database
     application.state.chat = chat
+    application.state.auth = AuthService(AuthRepository(database), config)
+    application.state.client_addresses = ClientAddressResolver(config)
     application.state.map_style = MapStyleProxy(config)
     application.middleware("http")(request_context)
 
-    def error_response(request: Request, code: str, message: str, status: int, details=None):
+    def error_response(
+        request: Request, code: str, message: str, status: int, details=None, retry_after=None
+    ):
         classification = classify_error(code, status)
         error = {
             "code": code,
@@ -65,7 +71,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         }
         if details is not None:
             error["details"] = details
-        headers = {"WWW-Authenticate": "Bearer"} if status == 401 else None
+        headers = {"WWW-Authenticate": "Bearer"} if status == 401 else {}
+        if retry_after is not None:
+            headers["Retry-After"] = str(max(1, int(retry_after)))
         response = JSONResponse({"error": error}, status_code=status, headers=headers)
         if (
             status == 401
@@ -77,7 +85,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
 
     @application.exception_handler(AppError)
     async def app_error(request: Request, exc: AppError):
-        return error_response(request, exc.code, exc.message, exc.status_code)
+        return error_response(
+            request, exc.code, exc.message, exc.status_code, retry_after=exc.retry_after
+        )
 
     @application.exception_handler(RequestValidationError)
     async def validation_error(request: Request, exc: RequestValidationError):

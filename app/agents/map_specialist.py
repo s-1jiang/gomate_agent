@@ -7,6 +7,7 @@ from pydantic import ValidationError
 from app.core.errors import AppError
 from app.integrations.contracts import ChatMessage, LanguageModel
 from app.schemas.maps import Assignment, SearchArguments
+from app.security.prompting import data_message, protect_messages
 from app.tools.context import ToolContext
 
 logger = logging.getLogger(__name__)
@@ -50,15 +51,13 @@ async def structured_complete(model, prompt, budget, schema):
         raw = None
         diagnostics = []
         try:
-            raw = await model.complete(messages, budget, json_mode=True)
+            raw = await model.complete(protect_messages(messages, budget), budget, json_mode=True)
             return structured_reply(raw, schema)
         except AppError as exc:
             if exc.code not in {"EMPTY_MODEL_OUTPUT", "INVALID_AGENT_OUTPUT"} or attempt == 1:
                 raise
             if isinstance(exc.__cause__, ValidationError):
-                diagnostics = exc.__cause__.errors(
-                    include_input=False, include_context=False, include_url=False
-                )[:5]
+                diagnostics = validation_summary(exc.__cause__, schema)
         # Empty-output recovery and schema correction share ONE extra request, not nested retries.
         # Model.complete reserves the original Run's counters/deadline again for that request.
         messages = [
@@ -113,20 +112,17 @@ class MapSpecialist:
                     "城市必须保持任务城市不变。不得编造地点、坐标、营业或价格，不输出推理过程。"
                 ),
             ),
-            ChatMessage(
-                role="user",
-                content=json.dumps(
-                    {
-                        "task_id": task.id,
-                        "task_version": task.version,
-                        "assignment": task.assignment.model_dump(),
-                        "city": task.city,
-                        "revision_feedback": task.feedback,
-                        "previous_result": task.previous_result,
-                        "recommendation_request": task.recommendation_request,
-                    },
-                    ensure_ascii=False,
-                ),
+            data_message(
+                "specialist_task",
+                {
+                    "task_id": task.id,
+                    "task_version": task.version,
+                    "assignment": task.assignment.model_dump(),
+                    "city": task.city,
+                    "revision_feedback": task.feedback,
+                    "previous_result": task.previous_result,
+                    "recommendation_request": task.recommendation_request,
+                },
             ),
         ]
         args = (

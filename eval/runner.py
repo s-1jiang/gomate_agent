@@ -89,6 +89,9 @@ def run_cases(cases, *, mode, settings=None):
             update={
                 "database_path": Path(directory) / "evaluation.db",
                 "task_execution_mode": "inline",
+                "run_requests_per_user": 10000,
+                "run_requests_per_ip": 20000,
+                "knowledge_requests_per_user": 1000,
             }
         )
         if mode == "mock":

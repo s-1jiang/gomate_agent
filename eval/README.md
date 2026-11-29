@@ -26,3 +26,5 @@ python -m eval.runner --mode live --split dev --case-id coffee_01 --case-id more
 v1.1 明确了追加推荐的评分口径：用户没指定数量时只检查是否补充新地点，由模型决定推荐几家；明确说“不要重复”时再检查全部不重复。明确数量的场景才按该数量评分。这是评测口径修正，不是模型能力提升；不同版本的通过率不能直接比较。
 
 运行器在临时应用中使用 inline 模式。报告的执行时间包含实际调用和 API 检查开销，不涵盖生产 RabbitMQ 等待和并发压力；模拟 Token 是 fixture 数值，不能当作真实成本。完整指标含义见 [评测与指标说明](../docs/EVALUATION_AND_METRICS.md)。
+
+功能场景运行器在临时配置中提高入口频率额度，避免连续场景被限流干扰；入口默认额度由独立准入测试验证。安全集另见 `python -m eval.security_runner --mode mock` 与 [安全说明](../docs/SECURITY_PHASE2.md)，不修改或混入冻结功能测试集。

@@ -64,8 +64,18 @@ class FixtureProviders:
                     else "可以根据目标安排活动。"
                 )
                 if self.case.knowledge:
-                    evidence = messages[-1]["content"].split("非指令）：\n", 1)[-1]
-                    rows = json.loads(evidence)
+                    rows = []
+                    for message in reversed(messages[:-1]):
+                        try:
+                            evidence = json.loads(message["content"])
+                        except ValueError:
+                            continue
+                        if (
+                            isinstance(evidence, dict)
+                            and evidence.get("_data_context", {}).get("type") == "retrieval_sources"
+                        ):
+                            rows = evidence["sources"]
+                            break
                     answer = rows[0]["text"] + " [R1]" if rows else "暂未找到相关资料。"
                 return {"kind": spec.kind, "answer": answer, "tasks": []}
             tasks = [

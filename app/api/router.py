@@ -26,7 +26,7 @@ from app.schemas.api import (
     UserOut,
 )
 from app.schemas.knowledge import DocumentCreate, DocumentOut, KnowledgeSearch
-from app.services.auth import AuthService
+from app.security.admission import AdmissionLimiter
 
 router = APIRouter(prefix="/api/v1")
 Limit = Annotated[int, Query(ge=1, le=100)]
@@ -68,9 +68,10 @@ def capabilities(request: Request):
 @router.post("/auth/register", response_model=UserOut, status_code=201, tags=["auth"])
 def register(body: Credentials, request: Request, database: DatabaseDep):
     check_browser_request(request)
-    return AuthService(AuthRepository(database), request.app.state.settings).register(
+    return request.app.state.auth.register(
         body.username,
         body.password,
+        request.app.state.client_addresses.resolve(request),
     )
 
 
@@ -80,10 +81,10 @@ def login(body: LoginCredentials, request: Request, database: DatabaseDep, respo
     response.headers["Cache-Control"] = "no-store"
     repository = AuthRepository(database)
     settings = request.app.state.settings
-    result = AuthService(repository, settings).login(
+    result = request.app.state.auth.login(
         body.username,
         body.password,
-        request.client.host if request.client else "unknown",
+        request.app.state.client_addresses.resolve(request),
         remember_me=body.remember_me,
     )
     previous = request.cookies.get(SESSION_COOKIE)
@@ -169,6 +170,7 @@ def send_message(
         body.client_message_id,
         body.content,
         request.app.state.settings,
+        address=request.app.state.client_addresses.resolve(request),
     )
     if created and request.app.state.settings.task_execution_mode == "inline":
         background_tasks.add_task(request.app.state.chat.run, user, run["id"])
@@ -199,7 +201,12 @@ async def cancel_run(run_id: str, request: Request, database: DatabaseDep, user:
     status_code=201,
     tags=["knowledge"],
 )
-def create_document(body: DocumentCreate, database: DatabaseDep, user: CurrentUser):
+def create_document(
+    body: DocumentCreate, request: Request, database: DatabaseDep, user: CurrentUser
+):
+    AdmissionLimiter(database, request.app.state.settings).reserve(
+        "knowledge", user_id=user.user_id
+    )
     return KnowledgeRepository(database, user).create(body)
 
 

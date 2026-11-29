@@ -1,5 +1,4 @@
 import asyncio
-import json
 import logging
 from datetime import UTC, datetime
 
@@ -12,6 +11,7 @@ from app.planning.routes import ItineraryRoutes, RouteConflict
 from app.planning.schedule import ScheduleConflict, build_schedule
 from app.schemas.itinerary import Itinerary, PlanReview
 from app.schemas.maps import SearchArguments, WorkflowEvent
+from app.security.prompting import data_message
 from app.tools.context import ToolContext
 
 logger = logging.getLogger(__name__)
@@ -187,7 +187,7 @@ class ItineraryWorkflow:
                 self.model,
                 [
                     ChatMessage(role="system", content=prompt[0].content + "\n" + PLAN_REVIEW),
-                    ChatMessage(role="user", content=json.dumps(review_data, ensure_ascii=False)),
+                    data_message("itinerary_review", review_data),
                 ],
                 budget,
                 PlanReview,

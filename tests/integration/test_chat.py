@@ -125,7 +125,10 @@ def test_retrieved_evidence_labels_hashes_and_deleted_source_redaction(client, l
     assert source["excerpt"] == original.replace("\r\n", "\n")
     assert source["content_hash"] == digest(source["excerpt"])
     assert source["document_hash"] == doc["content_hash"]
-    assert "周末散步建议走河边" in calls[0]["messages"][-1]["content"]
+    prompt = calls[0]["messages"]
+    assert "周末散步建议走河边" in prompt[-2]["content"]
+    assert json.loads(prompt[-2]["content"])["_data_context"]["type"] == "retrieval_sources"
+    assert prompt[-1]["content"] == "周末散步有什么建议？"
     assert (
         client.delete(f"/api/v1/knowledge/documents/{doc['id']}", headers=headers).status_code
         == 204
@@ -327,4 +330,4 @@ def test_upgrade_preserves_existing_messages_and_is_repeatable(tmp_path):
         row = connection.execute("SELECT * FROM messages").fetchone()
         assert row["content"] == "old content"
         assert row["sources_json"] == "[]" and row["retrieval_status"] is None
-        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 5
+        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 6

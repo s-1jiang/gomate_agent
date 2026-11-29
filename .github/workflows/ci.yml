@@ -32,11 +32,14 @@ jobs:
       - run: python -m ruff format --check app tests eval
       - run: python -m pytest
       - run: python -m eval.runner --mode mock --split dev --output-dir eval/reports/ci --min-pass-rate 1
+      - run: python -m eval.security_runner --mode mock --output-dir eval/reports/security-ci
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: evaluation-${{ matrix.os }}-${{ matrix.python }}
-          path: eval/reports/ci/
+          path: |
+            eval/reports/ci/
+            eval/reports/security-ci/
           if-no-files-found: ignore
 
   frontend:

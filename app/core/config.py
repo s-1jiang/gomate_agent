@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr
+from pydantic import Field, SecretStr, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -19,6 +19,20 @@ class Settings(BaseSettings):
     remember_token_ttl_seconds: int = Field(default=2592000, ge=60, le=7776000)
     auth_cookie_secure: bool = False
     observability_token: SecretStr = SecretStr("")
+    trusted_proxy_hosts: str = ""
+    trusted_proxy_cidrs: str = ""
+    register_requests_per_ip: int = Field(default=10, ge=1)
+    register_requests_global: int = Field(default=100, ge=1)
+    register_window_seconds: int = Field(default=900, ge=1, le=86400)
+    login_requests_global: int = Field(default=300, ge=1)
+    auth_hash_concurrency: int = Field(default=2, ge=1, le=8)
+    run_requests_per_user: int = Field(default=20, ge=1)
+    run_requests_per_ip: int = Field(default=60, ge=1)
+    run_rate_seconds: int = Field(default=60, ge=1, le=3600)
+    knowledge_requests_per_user: int = Field(default=10, ge=1)
+    global_max_active_runs: int = Field(default=32, ge=1)
+    admission_db_timeout_seconds: float = Field(default=1, gt=0, le=5)
+    max_model_input_chars: int = Field(default=120000, ge=16000, le=512000)
     task_execution_mode: Literal["inline", "queue"] = "inline"
     rabbitmq_host: str = "127.0.0.1"
     rabbitmq_port: int = Field(default=5672, ge=1, le=65535)
@@ -57,3 +71,29 @@ class Settings(BaseSettings):
     max_review_rounds: int = Field(default=2, ge=0, le=2)
     tavily_api_key: SecretStr = SecretStr("")
     web_search_timeout_seconds: float = Field(default=12, gt=0, le=30)
+
+    @field_validator("trusted_proxy_hosts")
+    @classmethod
+    def proxy_hosts(cls, value):
+        import re
+
+        hosts = [host.strip().lower() for host in value.split(",") if host.strip()]
+        if len(hosts) > 8 or any(
+            not re.fullmatch(r"[a-z0-9](?:[a-z0-9.-]{0,251}[a-z0-9])?", host) for host in hosts
+        ):
+            raise ValueError("Use at most eight explicit proxy host names")
+        return ",".join(dict.fromkeys(hosts))
+
+    @field_validator("trusted_proxy_cidrs")
+    @classmethod
+    def proxy_networks(cls, value):
+        import ipaddress
+
+        networks = [
+            ipaddress.ip_network(item.strip(), strict=False)
+            for item in value.split(",")
+            if item.strip()
+        ]
+        if len(networks) > 8 or any(network.prefixlen == 0 for network in networks):
+            raise ValueError("Use explicit trusted proxy networks, not a wildcard")
+        return ",".join(map(str, networks))

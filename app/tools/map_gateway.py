@@ -21,8 +21,8 @@ class MapToolGateway:
             raise AppError("TOOL_FORBIDDEN", "此 Agent 无权调用工具", 403)
 
     async def route(self, context, *, origin, destination, mode, departure_at, budget):
-        await budget.reserve("tool")
         self.authorize(context, "get_route", "map:route")
+        await budget.reserve("tool")
         async with self.semaphore:
             budget.remaining()
             return await self.provider.get_route(
@@ -34,19 +34,19 @@ class MapToolGateway:
             )
 
     async def research(self, context, *, place, city, budget):
-        await budget.reserve("tool")
         self.authorize(context, "search_web", "web:search")
+        await budget.reserve("tool")
         async with self.semaphore:
             budget.remaining()
             return await self.web_provider.research(place=place, city=city, budget=budget)
 
     async def search(self, context: ToolContext, arguments: SearchArguments, budget: RunBudget):
-        await budget.reserve("tool")
         agent = AGENTS.get(context.agent_name)
         if not agent or "search_local_places" not in agent.allowed_tools:
             raise AppError("TOOL_FORBIDDEN", "此 Agent 无权调用地点搜索", 403)
         if "map:search" not in context.scopes:
             raise AppError("TOOL_FORBIDDEN", "缺少地图搜索权限", 403)
+        await budget.reserve("tool")
         async with self.semaphore:
             budget.remaining()
             kwargs = {"center": self.search_center} if self.search_center is not None else {}

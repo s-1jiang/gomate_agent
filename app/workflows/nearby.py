@@ -1,4 +1,3 @@
-import json
 import logging
 import re
 from datetime import UTC, datetime
@@ -18,6 +17,7 @@ from app.schemas.maps import (
     WorkflowEvent,
 )
 from app.schemas.planning import Place
+from app.security.prompting import data_message
 from app.tools.context import ToolContext
 from app.tools.map_gateway import MapToolGateway
 
@@ -203,17 +203,14 @@ class NearbyWorkflow:
                         "多推荐店铺不等于增加区域；已指定校区时保留区域。只选提供的主体地点，不编造来源。"
                         '只输出 JSON：{"area_ids":["原样复制实际候选的poi_id"]}，不输出思考过程。',
                     ),
-                    ChatMessage(
-                        role="user",
-                        content=json.dumps(
-                            {
-                                "areas": [area.model_dump(mode="json") for area in areas],
-                                "area_count_hint": decision.area_limit,
-                                "recommendation_request": recommendation_request,
-                                "user_context": [message.model_dump() for message in prompt[1:]],
-                            },
-                            ensure_ascii=False,
-                        ),
+                    data_message(
+                        "area_selection",
+                        {
+                            "areas": [area.model_dump(mode="json") for area in areas],
+                            "area_count_hint": decision.area_limit,
+                            "recommendation_request": recommendation_request,
+                            "user_context": [message.model_dump() for message in prompt[1:]],
+                        },
                     ),
                 ],
                 budget,

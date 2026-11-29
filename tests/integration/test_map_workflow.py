@@ -293,7 +293,7 @@ def test_supervisor_has_no_direct_map_tool_permission(client):
         with pytest.raises(AppError) as error:
             await gateway.search(context, SearchArguments(keyword="公园", city="杭州"), budget)
         assert error.value.code == "TOOL_FORBIDDEN"
-        assert budget.counts["tool"] == 1 and budget.counts["external"] == 0
+        assert budget.counts["tool"] == 0 and budget.counts["external"] == 0
 
     asyncio.run(scenario())
 

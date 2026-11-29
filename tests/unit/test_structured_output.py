@@ -20,7 +20,8 @@ def test_schema_correction_is_bounded_and_keeps_shared_budget(repair):
             self.calls += 1
             if self.calls > 1:
                 assert "JSON Schema" in prompt[-1].content
-                assert prompt[0].content == "Original task"
+                assert prompt[0].content.endswith("Original task")
+                assert prompt[0].content.count("[GoMate trust boundary v1]") == 1
             return '{"keyword":"公园","city":"杭州"}' if self.calls == 2 and repair else "{}"
 
     model, budget = Model(), RunBudget.create(llm=2)

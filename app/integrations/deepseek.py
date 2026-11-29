@@ -68,6 +68,7 @@ class DeepSeekClient:
         key = self.settings.deepseek_api_key.get_secret_value()
         if not key:
             raise AppError("PROVIDER_NOT_CONFIGURED", "未配置 DeepSeek API Key", 503)
+        budget.check_prompt_size(sum(len(message.content) for message in messages))
         await budget.reserve("llm")
         await budget.reserve("external")
         timeout = min(self.settings.llm_timeout_seconds, budget.remaining())

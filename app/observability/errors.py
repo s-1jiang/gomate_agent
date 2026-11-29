@@ -29,7 +29,9 @@ GROUPS = {
         "RUN_LIMIT_EXCEEDED",
         "BUDGET_EXCEEDED",
         "KNOWLEDGE_LIMIT",
+        "PROMPT_CONTEXT_LIMIT",
     },
+    ("capacity", "application"): {"SYSTEM_CAPACITY", "AUTH_BUSY", "ADMISSION_UNAVAILABLE"},
     ("configuration", "application"): {
         "PROVIDER_NOT_CONFIGURED",
         "MAP_NOT_CONFIGURED",
@@ -84,6 +86,7 @@ GROUPS = {
         "INVALID_JOB_CLAIM",
         "INVALID_MAP_ARGUMENT",
         "INVALID_ROUTE_ARGUMENT",
+        "PROMPT_BOUNDARY_ERROR",
     },
 }
 CLASSIFICATIONS = {
