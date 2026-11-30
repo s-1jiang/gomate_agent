@@ -247,6 +247,7 @@ def test_inflight_model_is_cancelled_and_late_answer_is_not_saved(client, settin
             async def complete(self, messages, budget, **kwargs):
                 await budget.reserve("llm")
                 await budget.reserve("external")
+                self.budget = budget
                 entered.set()
                 try:
                     await asyncio.sleep(30)
@@ -256,15 +257,18 @@ def test_inflight_model_is_cancelled_and_late_answer_is_not_saved(client, settin
                 return "LATE_ANSWER_CANARY"
 
         service = client.app.state.chat
-        service.model = SlowModel()
-        if stop == "deadline":
-            with database.connect(write=True) as connection:
-                connection.execute(
-                    "UPDATE runs SET deadline = ? WHERE id = ?", (time.time() + 0.2, run["id"])
-                )
+        model = SlowModel()
+        service.model = model
         job = asyncio.create_task(service.run(auth, run["id"]))
         await asyncio.wait_for(entered.wait(), 2)
-        if stop == "cancel":
+        if stop == "deadline":
+            # Expire both clocks after inference starts, regardless of retrieval/setup speed.
+            model.budget.deadline = 0
+            with database.connect(write=True) as connection:
+                connection.execute(
+                    "UPDATE runs SET deadline = ? WHERE id = ?", (time.time() - 1, run["id"])
+                )
+        elif stop == "cancel":
             repository.cancel(run["id"])
             service.cancel(auth, run["id"])
         elif stop == "delete":
