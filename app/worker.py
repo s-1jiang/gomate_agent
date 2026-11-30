@@ -12,6 +12,7 @@ from app.db.database import Database
 from app.integrations.deepseek import DeepSeekClient
 from app.jobs.broker import RabbitBroker, RunJob
 from app.jobs.repository import QueueRepository
+from app.retrieval.indexing import KnowledgeIndexer
 from app.services.chat import ChatService
 
 
@@ -59,6 +60,8 @@ class QueueWorker:
             self.tasks.discard(task)
 
     async def run(self):
+        indexer = KnowledgeIndexer(self.repository.database, self.settings)
+        indexer.start()
         monitor = asyncio.create_task(self.monitor())
         try:
             while not self.stop.is_set():
@@ -85,6 +88,7 @@ class QueueWorker:
                 for task in unfinished:
                     task.cancel()
                 await asyncio.gather(*pending, return_exceptions=True)
+            await indexer.close()
             await self.broker.close()
             monitor.cancel()
             await asyncio.gather(monitor, return_exceptions=True)

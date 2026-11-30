@@ -104,6 +104,8 @@ class AdmissionLimiter:
             rules = [Rule("login_global", "global", settings.login_requests_global, 60)]
         elif action == "knowledge" and user_id:
             rules = [Rule("knowledge_user", user_id, settings.knowledge_requests_per_user, 60)]
+        elif action == "retrieval" and user_id:
+            rules = [Rule("retrieval_user", user_id, settings.rag_search_requests_per_user, 60)]
         else:
             raise ValueError("Unknown admission action")
         with admission_transaction(self.database, settings) as connection:

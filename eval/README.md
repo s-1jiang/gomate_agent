@@ -27,4 +27,6 @@ v1.1 明确了追加推荐的评分口径：用户没指定数量时只检查是
 
 运行器在临时应用中使用 inline 模式。默认 SQLite；显式 `--database postgresql` 使用 `GOMATE_EVAL_POSTGRES_URL` 的随机隔离 schema，配置见 [数据库文档](../docs/POSTGRESQL.md)。报告耗时包含实际调用和 API 检查，不包含生产队列等待或并发压力；模拟 Token 来自 fixture。完整口径见 [指标说明](../docs/EVALUATION_AND_METRICS.md)。
 
+独立的文档级检索基线见 [RAG 评测](../docs/RAG.md)，使用公开虚构资料，支持 BM25 与真实混合检索对照。
+
 功能场景运行器在临时配置中提高入口频率额度，避免连续场景被限流干扰；入口默认额度由独立准入测试验证。安全集另见 `python -m eval.security_runner --mode mock` 与 [安全说明](../docs/SECURITY_PHASE2.md)，不修改或混入冻结功能测试集。

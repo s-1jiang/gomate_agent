@@ -21,6 +21,7 @@ from app.jobs.dispatcher import QueueDispatcher
 from app.observability.errors import classify_error
 from app.observability.http import request_context
 from app.observability.router import router as observation_router
+from app.retrieval.indexing import KnowledgeIndexer
 from app.runtime.router import router as execution_router
 from app.security.client_address import ClientAddressResolver
 from app.services.auth import AuthService
@@ -31,6 +32,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     config = settings or Settings()
     database = Database.from_settings(config)
     chat = ChatService(database, config, DeepSeekClient(config))
+    indexer = KnowledgeIndexer(database, config)
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
@@ -38,6 +40,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             await asyncio.to_thread(database.migrate)
             if config.task_execution_mode == "inline":
                 await asyncio.to_thread(interrupt_pending_runs, database)
+                indexer.start()
             else:
                 application.state.dispatcher = QueueDispatcher(database, config)
                 application.state.dispatcher.start()
@@ -45,6 +48,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         finally:
             if hasattr(application.state, "dispatcher"):
                 await application.state.dispatcher.close()
+            await indexer.close()
             await chat.close()
             await asyncio.to_thread(database.close)
 
@@ -57,6 +61,8 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.settings = config
     application.state.database = database
     application.state.chat = chat
+    application.state.retrieval = chat.retrieval
+    application.state.knowledge_indexer = indexer
     application.state.auth = AuthService(AuthRepository(database), config)
     application.state.client_addresses = ClientAddressResolver(config)
     application.state.map_style = MapStyleProxy(config)

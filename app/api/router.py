@@ -1,3 +1,5 @@
+import asyncio
+import json
 from typing import Annotated
 
 from fastapi import APIRouter, BackgroundTasks, Query, Request, Response
@@ -10,9 +12,12 @@ from app.core.browser_session import (
     clear_browser_session,
     set_browser_session,
 )
+from app.core.errors import AppError, not_found
 from app.core.security import token_digest
 from app.db.repositories import AuthRepository, ConversationRepository, RunRepository
+from app.retrieval.provider import configured, profile
 from app.retrieval.repository import KnowledgeRepository
+from app.retrieval.store import RetrievalStore
 from app.schemas.api import (
     ConversationCreate,
     ConversationOut,
@@ -49,6 +54,8 @@ def capabilities(request: Request):
             "text_chat",
             "private_text_knowledge",
             "retrieval_sources",
+            "hybrid_private_retrieval",
+            "retrieval_index_jobs",
             "supervisor_dispatch",
             "supervisor_review",
             "map_search",
@@ -57,8 +64,15 @@ def capabilities(request: Request):
             "route_time_validation",
             "optional_web_evidence",
         ],
-        "planned": ["mcp", "private_retrieval", "profiles", "weather", "booking"],
-        "retrieval_method": "lexical",
+        "planned": ["mcp", "profiles", "weather", "booking"],
+        "retrieval_method": "hybrid_rrf" if configured(request.app.state.settings) else "lexical",
+        "retrieval": {
+            "lexical": "bm25",
+            "dense_configured": configured(request.app.state.settings),
+            "rerank_configured": configured(request.app.state.settings)
+            and request.app.state.settings.rag_rerank_enabled,
+            "vector_backend": request.app.state.settings.rag_vector_backend,
+        },
         "model_provider": "deepseek",
         "map_provider": "amap",
         "proposed_map_provider": "amap",
@@ -208,16 +222,37 @@ def create_document(
     AdmissionLimiter(database, request.app.state.settings).reserve(
         "knowledge", user_id=user.user_id
     )
-    return KnowledgeRepository(database, user).create(body)
+    return KnowledgeRepository(database, user).create(body, settings=request.app.state.settings)
 
 
 @router.get("/knowledge/documents", response_model=list[DocumentOut], tags=["knowledge"])
 def list_documents(
     database: DatabaseDep,
     user: CurrentUser,
+    request: Request,
     session_id: Annotated[str | None, Query(max_length=128)] = None,
 ):
-    return KnowledgeRepository(database, user).list_documents(session_id)
+    items = KnowledgeRepository(database, user).list_documents(session_id)
+    settings = request.app.state.settings
+    statuses = {}
+    if configured(settings):
+        with database.connect() as connection:
+            statuses = dict(
+                connection.execute(
+                    "SELECT document_id,state FROM knowledge_index_jobs "
+                    "WHERE user_id=? AND profile=?",
+                    (user.user_id, profile(settings)),
+                ).fetchall()
+            )
+    return [
+        {
+            **item,
+            "index_status": statuses.get(
+                item["id"], "not_indexed" if configured(settings) else "disabled"
+            ),
+        }
+        for item in items
+    ]
 
 
 @router.delete("/knowledge/documents/{document_id}", status_code=204, tags=["knowledge"])
@@ -227,5 +262,53 @@ def delete_document(document_id: str, database: DatabaseDep, user: CurrentUser):
 
 
 @router.post("/knowledge/search", response_model=list[RetrievalSource], tags=["knowledge"])
-def search_knowledge(body: KnowledgeSearch, database: DatabaseDep, user: CurrentUser):
-    return KnowledgeRepository(database, user).search(body.session_id, body.query, body.limit)
+async def search_knowledge(
+    body: KnowledgeSearch, database: DatabaseDep, user: CurrentUser, request: Request
+):
+    await asyncio.to_thread(RetrievalStore(database, user).authorize, body.session_id)
+    await asyncio.to_thread(
+        AdmissionLimiter(database, request.app.state.settings).reserve,
+        "retrieval",
+        user_id=user.user_id,
+    )
+    result = await request.app.state.retrieval.search(user, body.session_id, body.query, body.limit)
+    return result["sources"]
+
+
+@router.post("/knowledge/search/details", tags=["knowledge"])
+async def search_knowledge_details(
+    body: KnowledgeSearch, database: DatabaseDep, user: CurrentUser, request: Request
+):
+    await asyncio.to_thread(RetrievalStore(database, user).authorize, body.session_id)
+    await asyncio.to_thread(
+        AdmissionLimiter(database, request.app.state.settings).reserve,
+        "retrieval",
+        user_id=user.user_id,
+    )
+    return await request.app.state.retrieval.search(user, body.session_id, body.query, body.limit)
+
+
+@router.post("/knowledge/documents/{document_id}/index", status_code=202, tags=["knowledge"])
+def reindex_document(document_id: str, database: DatabaseDep, user: CurrentUser, request: Request):
+    # Ownership precedes quota/configuration checks, including documents in other sessions.
+    with database.connect() as connection:
+        if not connection.execute(
+            "SELECT 1 FROM knowledge_documents WHERE id=? AND user_id=? AND deleted_at IS NULL",
+            (document_id, user.user_id),
+        ).fetchone():
+            raise not_found()
+    if not configured(request.app.state.settings):
+        raise AppError("RAG_NOT_CONFIGURED", "语义检索尚未配置", 503)
+    AdmissionLimiter(database, request.app.state.settings).reserve(
+        "knowledge", user_id=user.user_id
+    )
+    job = RetrievalStore(database, user).enqueue(
+        document_id, profile(request.app.state.settings), force=True
+    )
+    return {"document_id": document_id, "index_status": job["state"]}
+
+
+@router.get("/runs/{run_id}/retrieval", tags=["knowledge"])
+def retrieval_diagnostics(run_id: str, database: DatabaseDep, user: CurrentUser):
+    run = RunRepository(database, user).get(run_id)
+    return json.loads(run["retrieval_diagnostics_json"])

@@ -97,6 +97,47 @@ class Settings(BaseSettings):
     model_circuit_cooldown_seconds: int = Field(default=10, ge=1, le=300)
     tavily_api_key: SecretStr = SecretStr("")
     web_search_timeout_seconds: float = Field(default=12, gt=0, le=30)
+    rag_mode: Literal["lexical", "hybrid"] = "hybrid"
+    rag_api_key: SecretStr = SecretStr("")
+    rag_provider_base_url: str = "https://api.siliconflow.cn/v1"
+    rag_embedding_model: str = "BAAI/bge-m3"
+    rag_embedding_dimensions: int = Field(default=1024, ge=2, le=4096)
+    rag_rerank_model: str = "BAAI/bge-reranker-v2-m3"
+    rag_rerank_enabled: bool = True
+    rag_vector_backend: Literal["exact", "pgvector"] = "exact"
+    rag_pgvector_approximate: bool = False
+    rag_lexical_candidates: int = Field(default=30, ge=5, le=100)
+    rag_dense_candidates: int = Field(default=30, ge=5, le=100)
+    rag_rrf_k: int = Field(default=60, ge=1, le=1000)
+    rag_rerank_candidates: int = Field(default=30, ge=5, le=100)
+    rag_min_cosine: float = Field(default=0.15, ge=-1, le=1)
+    rag_min_rerank_score: float = Field(default=0, ge=0, le=1)
+    rag_timeout_seconds: float = Field(default=10, gt=0, le=30)
+    rag_embedding_batch_size: int = Field(default=16, ge=1, le=32)
+    rag_global_concurrency: int = Field(default=4, ge=1, le=32)
+    rag_requests_per_minute: int = Field(default=120, ge=1)
+    rag_user_daily_input_limit: int = Field(default=2000000, ge=1)
+    rag_global_daily_input_limit: int = Field(default=20000000, ge=1)
+    rag_exact_vector_limit: int = Field(default=2000, ge=1, le=10000)
+    rag_search_requests_per_user: int = Field(default=60, ge=1)
+
+    @field_validator("rag_provider_base_url")
+    @classmethod
+    def rag_url(cls, value):
+        from urllib.parse import urlsplit
+
+        parsed = urlsplit(value)
+        local = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+        if (
+            not parsed.hostname
+            or parsed.username
+            or parsed.password
+            or parsed.query
+            or parsed.fragment
+            or (parsed.scheme != "https" and not (local and parsed.scheme == "http"))
+        ):
+            raise ValueError("RAG provider needs HTTPS or a loopback HTTP endpoint")
+        return value.rstrip("/")
 
     @field_validator("trusted_proxy_hosts")
     @classmethod

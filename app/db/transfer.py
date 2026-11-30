@@ -34,6 +34,11 @@ TABLES = (
     "model_accounts",
     "model_reconciliations",
     "provider_circuits",
+    "knowledge_lexical_index",
+    "knowledge_terms",
+    "knowledge_embeddings",
+    "knowledge_index_jobs",
+    "retrieval_provider_calls",
 )
 
 
@@ -98,11 +103,26 @@ def snapshot(path):
             raise invalid()
         versions = {row[0] for row in connection.execute("SELECT version FROM schema_migrations")}
         expected = {item.stem for item in Path(__file__).with_name("migrations").glob("*.sql")}
-        if versions not in (expected, expected - {"0007_agent_runtime"}):
+        compatible = [
+            expected - removed
+            for removed in (
+                set(),
+                {"0008_hybrid_retrieval"},
+                {"0007_agent_runtime", "0008_hybrid_retrieval"},
+            )
+        ]
+        if versions not in compatible:
             raise invalid("IMPORT_SCHEMA_MISMATCH")
         if connection.execute(
             "SELECT 1 FROM runs WHERE status IN ('queued','running') LIMIT 1"
         ).fetchone():
+            raise invalid("IMPORT_ACTIVE_RUNS")
+        if (
+            "0008_hybrid_retrieval" in versions
+            and connection.execute(
+                "SELECT 1 FROM knowledge_index_jobs WHERE state='running' LIMIT 1"
+            ).fetchone()
+        ):
             raise invalid("IMPORT_ACTIVE_RUNS")
         yield connection
     finally:

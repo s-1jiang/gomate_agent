@@ -8,7 +8,7 @@
 
 所有角色共用供应商配置，由服务端分配上下文和工具权限。每次实际调用计入同一个 Run 的模型及外部请求预算，并通过持久网关进行额度预留。共享并发、Token、价格快照和熔断参数见 [运行时配置](AGENT_RUNTIME.md)。
 
-`DEEPSEEK_THINKING` 默认为 `disabled`，可配置为 `enabled`。当前使用非流式响应，最终答案取回答字段，reasoning 内容不返回前端。私有检索采用本地关键词匹配，Embedding 与 Rerank 需要独立接入。
+`DEEPSEEK_THINKING` 默认为 `disabled`，可配置为 `enabled`。当前使用非流式响应，最终答案取回答字段，reasoning 内容不返回前端。私有检索接入独立的硅基流动 Embedding 与 Rerank，使用 `RAG_API_KEY`；配置和数据发送范围见 [混合检索](RAG.md)。
 
 ### 响应异常
 

@@ -36,7 +36,7 @@ docker compose up -d --build --wait
 - 每个 API / Worker 进程独立持有有界同步连接池，默认最大 8 条连接、最多 16 个等待者。获取连接最多等待配置秒数，并受调用方更短 timeout 限制；队列满立即拒绝。容量规划需计算所有实例的池大小之和，并为运维连接预留空间。
 - 每次 Repository 调用在短事务中完成；模型和地图请求不占用数据库事务。异常会回滚后归还连接，进程关闭时释放池。读事务设为只读，锁等待和单条 SQL 时间由事务局部设置限制，归还后不残留到下一个请求。这些设置不等同于整个业务任务的总时限。
 - 池拥塞、数据库断连和锁等待异常返回不包含驱动详情的 503/Retry-After；不自动重放已消费模型额度的任务。其他驱动错误的 HTTP 响应不包含 SQL 或数据值。
-- PostgreSQL 迁移位于 `app/db/postgres_migrations/`，当前版本为 `0007`。事务级迁移锁防止多实例同时执行 DDL，版本与内容摘要一起保存。已应用文件内容变化会拒绝启动，升级应追加迁移。epoch 时间使用 DOUBLE PRECISION，保留截止时间精度。
+- PostgreSQL 迁移位于 `app/db/postgres_migrations/`，当前版本为 `0008`。事务级迁移锁防止多实例同时执行 DDL，版本与内容摘要一起保存。已应用文件内容变化会拒绝启动，升级应追加迁移。epoch 时间使用 DOUBLE PRECISION，保留截止时间精度。
 - Repository 使用应用内固定 SQL 和驱动绑定参数。适配层只转换内部 qmark 占位符、保留引号/注释中的问号，并适配行访问方式；不会接收用户 SQL，也不会将值拼接进语句。
 
 ## 并发保护
@@ -54,7 +54,7 @@ docker compose up -d --build --wait
 
 ## 旧数据迁移
 
-迁移工具支持迁移记录完整的 `0006` 或 `0007` SQLite 快照。快照必须通过完整性和外键检查，且没有 queued/running 任务；目标库必须为空。
+迁移工具支持迁移记录完整的 `0006`、`0007` 或 `0008` SQLite 快照。快照必须通过完整性和外键检查，且没有 queued/running 任务；目标库必须为空。
 
 1. 构建新镜像，暂停前端入口，等未完成任务归零，再停止 API / Worker；保留所有数据卷。
 2. 用 SQLite backup API 生成最终一致性快照。不要在运行时只复制 `.db` 主文件而忽略 WAL。以下示例在服务停止后运行，备份名应按实际时间调整，已存在时会拒绝覆盖：
@@ -83,7 +83,7 @@ docker compose up -d --no-deps --wait backend worker
 docker compose up -d --no-deps --force-recreate --wait frontend
 ```
 
-不带选项只检查源快照，不连接目标库。`--apply` 按依赖顺序导入快照中的表：`0006` 包含 12 张业务表，`0007` 另含 5 张运行时表。用户、登录凭证摘要、消息、来源、租约、Outbox、观测和额度随快照保留。一次事务提交前逐表比对有序内容 SHA256，不仅比较行数；失败会回滚全部导入数据。相同快照重复导入会先验证原结果；其他非空目标直接拒绝。报告只包含计数和摘要，不输出原文、密码哈希或 Token。
+不带选项只检查源快照，不连接目标库。`--apply` 按依赖顺序导入快照中的表：`0006` 包含 12 张业务表，`0007` 另含 5 张运行时表，`0008` 再增加 5 张检索表，保留向量、索引任务和检索服务用量。用户、登录凭证摘要、消息、来源、租约、Outbox、观测和额度随快照保留。一次事务提交前逐表比对有序内容 SHA256，不仅比较行数；失败会回滚全部导入数据。相同快照重复导入会先验证原结果；其他非空目标直接拒绝。报告只包含计数和摘要，不输出原文、密码哈希或 Token。
 
 `--verify` 用于恢复写入前验收；有新消息、登录、配额清理等合法写入后，目标已经与旧快照不同，不能再要求旧摘要完全相等。旧 SQLite 保留为切换时点备份；切换后不要让两个库同时接收业务写入。已经产生 PostgreSQL 新数据时，不能直接切回旧 SQLite 而假定新消息会同步回来。
 
@@ -115,4 +115,4 @@ python -m eval.security_runner --mode mock --database postgresql --output-dir ev
 
 历史测试结果见 [PostgreSQL 测试记录](../eval/POSTGRES_BASELINE.md)。实现依据：[Psycopg 连接池](https://www.psycopg.org/psycopg3/docs/advanced/pool.html)、[PostgreSQL 事务锁](https://www.postgresql.org/docs/17/explicit-locking.html)、[SKIP LOCKED](https://www.postgresql.org/docs/17/sql-select.html)。
 
-`0007_agent_runtime.sql` 保存节点检查点、模型用量、共享额度、对账审计和熔断状态。升级流程、金额单位及恢复语义见 [执行架构说明](AGENT_RUNTIME.md)。
+`0007_agent_runtime.sql` 保存节点检查点、模型用量、共享额度、对账审计和熔断状态。`0008_hybrid_retrieval.sql` 增加倒排、向量及索引任务，默认不要求安装 pgvector 扩展。升级流程、金额单位及恢复语义见 [执行架构说明](AGENT_RUNTIME.md)，可选原生向量部署见 [RAG 文档](RAG.md)。

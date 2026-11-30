@@ -8,7 +8,7 @@ GoMate 是一个本地生活推荐与同城行程规划项目。用户通过对�
 
 - **地点推荐**：按城市、区域或校区查找餐饮与活动地点，支持在后续对话中补充条件、追加推荐。推荐数量由模型结合用户要求和候选结果决定。
 - **行程规划**：生成同城一至三天的时间轴，展示每站玩法、停留时长、逐段交通、返程和地图。路线与时间冲突会退回修改。
-- **私有知识库**：导入 TXT / Markdown，按用户或会话范围检索，回答附带资料名称、行号和原文片段。
+- **私有知识库**：导入 TXT / Markdown，支持 BM25、向量召回、RRF 融合与重排，按用户或会话范围过滤，回答附带资料名称、行号和原文片段。
 - **后台执行**：RabbitMQ 与独立 Worker 执行任务，切换会话或关闭网页后继续处理。检查点支持有限故障恢复，结果未知的模型请求停止自动重试。
 - **运行管理**：持久化任务、来源和用量，提供共享模型额度、失败熔断、取消与超时处理，以及归属用户可读的执行诊断。
 
@@ -65,6 +65,7 @@ docker compose ps
 | `AMAP_WEB_SERVICE_KEY` | 后端地点搜索和路线查询 |
 | `AMAP_JS_API_KEY`、`AMAP_JS_SECURITY_CODE` | 浏览器地图与服务端安全代理 |
 | `TAVILY_API_KEY` | 可选网页检索，补充地点玩法与实用信息 |
+| `RAG_API_KEY` | 硅基流动 Embedding 与重排；未配置时使用 BM25 |
 | `DATABASE_URL` | 非空时使用 PostgreSQL；为空时使用 SQLite |
 | `DEFAULT_CITY` | 默认搜索城市 |
 | `GOMATE_WEB_PORT` | 网站端口，默认 `8080` |
@@ -97,6 +98,6 @@ python -m eval.runner --mode mock --split dev --output-dir eval/reports/dev
 | `tests`、`eval`、`scripts` | 自动化测试、版本化评测与联调脚本 |
 | `docs` | 配置、架构、功能和运维说明 |
 
-文档入口：[文档索引](docs/README.md) · [实现状态](docs/IMPLEMENTATION_STATUS.md) · [行程规划](docs/ITINERARY.md) · [聊天与来源](docs/CHAT_AND_RAG.md) · [安全设计](docs/SECURITY_PHASE2.md)。
+文档入口：[文档索引](docs/README.md) · [实现状态](docs/IMPLEMENTATION_STATUS.md) · [行程规划](docs/ITINERARY.md) · [聊天与来源](docs/CHAT_AND_RAG.md) · [混合检索](docs/RAG.md) · [安全设计](docs/SECURITY_PHASE2.md)。
 
-私有检索采用关键词匹配；向量召回、重排、自动偏好抽取、MCP 服务、天气和实际预约仍在规划中。完整费用、营业时间及现场情况需要额外核实。历史测试结果见 [运行时测试记录](eval/AGENT_RUNTIME_BASELINE.md)，并发容量需通过部署环境的专项压测确定。
+混合检索的模型、存储与索引配置见 [RAG 文档](docs/RAG.md)，未配置 Key 时保留 BM25。自动偏好抽取、MCP 服务、天气和实际预约仍在规划中。完整费用、营业时间及现场情况需要额外核实。历史测试结果见 [运行时测试记录](eval/AGENT_RUNTIME_BASELINE.md)，并发容量需通过部署环境的专项压测确定。

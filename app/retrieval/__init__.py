@@ -1,1 +1,1 @@
-"""Private ingestion and retrieval extension points; not an active search service."""
+"""Private document ingestion, hybrid retrieval and source authorization."""

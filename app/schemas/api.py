@@ -71,7 +71,14 @@ class RetrievalSource(BaseModel):
     excerpt: str | None = None
     content_hash: str | None = None
     document_hash: str | None = None
-    retrieval_method: Literal["lexical"] | None = None
+    retrieval_method: Literal["lexical", "hybrid_rrf"] | None = None
+    lexical_rank: int | None = None
+    lexical_score: float | None = None
+    dense_rank: int | None = None
+    dense_score: float | None = None
+    rrf_score: float | None = None
+    rerank_applied: bool = False
+    rerank_score: float | None = None
     retrieved_at: datetime | None = None
 
 

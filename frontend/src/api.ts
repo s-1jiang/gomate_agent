@@ -115,7 +115,12 @@ export interface RetrievalSource {
   content_hash?: string | null;
   document_hash?: string | null;
   retrieved_at?: string | null;
-  retrieval_method?: "lexical" | null;
+  retrieval_method?: "lexical" | "hybrid_rrf" | null;
+  lexical_rank?: number | null;
+  dense_rank?: number | null;
+  rrf_score?: number | null;
+  rerank_applied?: boolean;
+  rerank_score?: number | null;
   scope?: "session" | "user" | null;
 }
 export interface KnowledgeDocument {
@@ -128,6 +133,7 @@ export interface KnowledgeDocument {
   content_hash: string;
   chunk_count: number;
   created_at: string;
+  index_status?: "disabled" | "not_indexed" | "pending" | "running" | "ready" | "failed";
 }
 export interface KnowledgeInput {
   title: string;
@@ -305,6 +311,11 @@ export class ApiClient {
     return this.request<void>(`/knowledge/documents/${encodeURIComponent(id)}`, {
       method: "DELETE", signal,
     });
+  }
+  indexKnowledge(id: string, signal?: AbortSignal) {
+    return this.request<{ document_id: string; index_status: KnowledgeDocument["index_status"] }>(
+      `/knowledge/documents/${encodeURIComponent(id)}/index`, { method: "POST", signal },
+    );
   }
 }
 
