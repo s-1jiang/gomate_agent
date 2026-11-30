@@ -7,10 +7,12 @@ import subprocess
 import tempfile
 import time
 from collections import Counter
+from contextlib import ExitStack
 from datetime import UTC, datetime
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from pydantic import SecretStr
 
 import app as app_package
 from app.core.config import Settings
@@ -18,6 +20,7 @@ from app.main import create_app
 from app.observability.errors import classify_error
 from app.observability.repository import distribution
 from eval.contracts import Case
+from eval.database import evaluation_database
 from eval.fixtures import FIXTURE_VERSION, FixtureProviders
 from eval.scorers import score_turn
 
@@ -78,15 +81,19 @@ def code_identity():
     return {"git_commit": commit, "source_sha256": checksum.hexdigest()}
 
 
-def run_cases(cases, *, mode, settings=None):
+def run_cases(cases, *, mode, settings=None, backend="sqlite"):
     if mode not in {"mock", "live"}:
         raise ValueError("Unknown evaluation mode")
     results = []
     fixture = FixtureProviders()
-    with tempfile.TemporaryDirectory(prefix="gomate-evaluation-") as directory:
+    with (
+        tempfile.TemporaryDirectory(prefix="gomate-evaluation-") as directory,
+        ExitStack() as stack,
+    ):
         config = settings or (Settings(_env_file=None) if mode == "mock" else Settings())
         config = config.model_copy(
             update={
+                "database_url": SecretStr(""),
                 "database_path": Path(directory) / "evaluation.db",
                 "task_execution_mode": "inline",
                 "run_requests_per_user": 10000,
@@ -100,6 +107,7 @@ def run_cases(cases, *, mode, settings=None):
             config.amap_min_interval_seconds = 0
         elif not config.deepseek_api_key.get_secret_value():
             raise ValueError("Live evaluation requires DEEPSEEK_API_KEY")
+        config = stack.enter_context(evaluation_database(config, backend))
         app = create_app(config)
         if mode == "mock":
             fixture.install(app, config)
@@ -292,6 +300,7 @@ def main():
     parser.add_argument("--limit", type=int)
     parser.add_argument("--case-id", action="append", default=[])
     parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--database", choices=("sqlite", "postgresql"), default="sqlite")
     parser.add_argument("--min-pass-rate", type=float, default=1.0)
     options = parser.parse_args()
     if options.limit is not None and options.limit < 1 or not 0 <= options.min_pass_rate <= 1:
@@ -307,6 +316,7 @@ def main():
         parser.error("No evaluation cases selected")
     settings = Settings(_env_file=None) if options.mode == "mock" else Settings()
     report = {
+        "database": options.database,
         "mode": options.mode,
         "split": options.split,
         "dataset_version": version,
@@ -316,7 +326,9 @@ def main():
         "created_at": datetime.now(UTC).isoformat(),
         **code_identity(),
     }
-    report["results"] = run_cases(cases, mode=options.mode, settings=settings)
+    report["results"] = run_cases(
+        cases, mode=options.mode, settings=settings, backend=options.database
+    )
     report["summary"] = summarize(report["results"])
     output = options.output_dir or ROOT / "eval/reports" / datetime.now(UTC).strftime(
         "%Y%m%dT%H%M%S%fZ"

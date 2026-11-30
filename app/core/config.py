@@ -11,10 +11,15 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
         validate_assignment=True,
+        hide_input_in_errors=True,
     )
 
     app_name: str = "GoMate"
     database_path: Path = Path("data/gomate.db")
+    database_url: SecretStr = SecretStr("")
+    database_pool_size: int = Field(default=8, ge=1, le=64)
+    database_pool_max_waiting: int = Field(default=16, ge=1, le=256)
+    database_pool_timeout_seconds: float = Field(default=3, gt=0, le=15)
     token_ttl_seconds: int = Field(default=86400, ge=60)
     remember_token_ttl_seconds: int = Field(default=2592000, ge=60, le=7776000)
     auth_cookie_secure: bool = False
@@ -83,6 +88,26 @@ class Settings(BaseSettings):
         ):
             raise ValueError("Use at most eight explicit proxy host names")
         return ",".join(dict.fromkeys(hosts))
+
+    @field_validator("database_url")
+    @classmethod
+    def postgres_url(cls, value):
+        from urllib.parse import urlsplit
+
+        raw = value.get_secret_value()
+        if not raw:
+            return value
+        try:
+            parsed = urlsplit(raw)
+            if parsed.scheme not in {"postgresql", "postgres"} or not parsed.hostname:
+                raise ValueError
+            if parsed.fragment or not parsed.path.strip("/"):
+                raise ValueError
+            if parsed.port is not None and parsed.port < 1:
+                raise ValueError
+        except ValueError:
+            raise ValueError("DATABASE_URL must be a PostgreSQL URL with a database name") from None
+        return value
 
     @field_validator("trusted_proxy_cidrs")
     @classmethod

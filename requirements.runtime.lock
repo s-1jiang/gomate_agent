@@ -28,3 +28,9 @@ starlette==1.10.0
 typing-inspection==0.4.5
 typing_extensions==4.16.0
 uvicorn==0.48.0
+
+# PostgreSQL driver, binary distribution and bounded connection pool
+psycopg==3.3.9
+psycopg-binary==3.3.9
+psycopg-pool==3.3.3
+tzdata==2026.6; sys_platform == 'win32'

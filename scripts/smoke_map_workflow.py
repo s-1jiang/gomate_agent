@@ -92,6 +92,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="gomate-map-") as temporary:
         settings = Settings(
             _env_file=None,
+            database_url="",
             database_path=Path(temporary) / "smoke.db",
             deepseek_api_key="fake-model-key",
             amap_web_service_key="fake-web-key",

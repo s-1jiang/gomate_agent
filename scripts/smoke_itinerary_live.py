@@ -18,7 +18,7 @@ def main():
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(prefix="gomate-live-itinerary-") as directory:
-        config = Settings(database_path=Path(directory) / "test.db")
+        config = Settings(database_url="", database_path=Path(directory) / "test.db")
         if not all(
             (
                 config.deepseek_api_key.get_secret_value(),

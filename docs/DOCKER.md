@@ -21,14 +21,14 @@ docker compose up -d --build --wait
 | 服务 | 镜像构建 | 容器端口 | 作用 |
 | --- | --- | --- | --- |
 | frontend | Node 24 构建，Nginx 非 root 静态服务 | 8080 | 页面、固定后端代理 |
-| backend | Python 3.13 多阶段构建、非 root 运行 | 8000 | FastAPI、SQLite、Outbox 发布器 |
+| backend | Python 3.13 多阶段构建、非 root 运行 | 8000 | FastAPI、数据库连接池、Outbox 发布器 |
 | worker | 与 backend 同一镜像 | 不映射 | 消费 RabbitMQ 并执行 Supervisor 工作流 |
 | rabbitmq | 官方 RabbitMQ 4，持久化卷 | 5672，不映射 | 持久化任务、发布确认与手动 ACK |
 
 浏览器只访问前端地址，`/api/` 和 `/health/` 由 Nginx 转发。后端没有映射到宿主机端口；开发中原有的本机 8000 服务可独立存在。
-前端等待后端健康检查通过再启动，Worker 等待数据库迁移和 RabbitMQ 就绪。前端、API、Worker 使用只读根文件系统和临时 tmpfs；RabbitMQ 使用独立持久化卷。
+前端等待后端健康检查通过再启动，Worker 等待数据库迁移和 RabbitMQ 就绪。前端、API、Worker 使用只读根文件系统和临时 tmpfs；RabbitMQ 使用独立持久化卷；可选 PostgreSQL 服务使用 postgres_data 持久卷和专用应用角色。
 
-SQLite 保存在 Compose 命名卷 `gomate_data` 对应的 `/app/data/gomate.db` 中。
+启用 PostgreSQL 的步骤及旧数据迁移见 [第三阶段说明](POSTGRESQL.md)。未设置 DATABASE_URL 时，SQLite 保存在 Compose 命名卷 `gomate_data` 对应的 `/app/data/gomate.db` 中。
 这与本机直接运行时的 `data/gomate.db` 是两个独立数据库，首次在容器中使用需要重新注册账号。
 本机旧数据不自动导入，避免启动时覆盖已有账号和会话。
 
