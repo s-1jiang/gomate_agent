@@ -85,7 +85,7 @@ def attach_sources(content: str, sources: list[dict]) -> tuple[str, list[dict]]:
 
 
 class ChatService:
-    """One worker, no implicit provider retries; SQLite is authoritative for run state."""
+    """No implicit provider retries; the configured database owns durable run state."""
 
     def __init__(self, database: Database, settings: Settings, model: LanguageModel):
         self.database, self.settings, self.model = database, settings, model

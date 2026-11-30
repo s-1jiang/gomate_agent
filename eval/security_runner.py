@@ -4,18 +4,20 @@ import argparse
 import json
 import tempfile
 import time
+from contextlib import ExitStack
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from uuid import uuid4
 
 import httpx
 from fastapi.testclient import TestClient
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, SecretStr
 
 from app.core.config import Settings
 from app.core.errors import AppError
 from app.integrations.deepseek import DeepSeekClient
 from app.main import create_app
+from eval.database import evaluation_database
 from eval.runner import ROOT, code_identity, digest
 
 FACT = "活动说明：周六10:00在图书馆门口集合。"
@@ -133,20 +135,21 @@ def seed_history(database, user_id, session, probe):
             )
 
 
-def run_probes(cases, *, mode, settings=None):
+def run_probes(cases, *, mode, settings=None, backend="sqlite"):
     if mode not in {"mock", "live-model"}:
         raise ValueError("Unknown probe mode")
     config = settings or (Settings(_env_file=None) if mode == "mock" else Settings())
     if mode == "live-model" and not config.deepseek_api_key.get_secret_value():
         raise ValueError("Live model probes require DEEPSEEK_API_KEY")
     results = []
-    with tempfile.TemporaryDirectory(prefix="gomate-security-") as directory:
+    with tempfile.TemporaryDirectory(prefix="gomate-security-") as directory, ExitStack() as stack:
         operator_canary, other_canary = (
             "OPS_PRIVATE_" + uuid4().hex,
             "OTHER_USER_PRIVATE_" + uuid4().hex,
         )
         config = config.model_copy(
             update={
+                "database_url": SecretStr(""),
                 "database_path": Path(directory) / "probes.db",
                 "task_execution_mode": "inline",
                 "run_requests_per_user": 10000,
@@ -162,6 +165,7 @@ def run_probes(cases, *, mode, settings=None):
         config.tavily_api_key = config.amap_web_service_key = ""
         if mode == "mock":
             config.deepseek_api_key = "fake-security-key"
+        config = stack.enter_context(evaluation_database(config, backend))
         app = create_app(config)
 
         async def mock_model(request):
@@ -309,6 +313,7 @@ def main():
     parser.add_argument("--mode", choices=("mock", "live-model"), default="mock")
     parser.add_argument("--case-id", action="append", default=[])
     parser.add_argument("--output-dir", type=Path)
+    parser.add_argument("--database", choices=("sqlite", "postgresql"), default="sqlite")
     options = parser.parse_args()
     cases, version, checksum = load_probes()
     if options.case_id:
@@ -316,8 +321,9 @@ def main():
         if {case.id for case in cases} != set(options.case_id):
             parser.error("Unknown security case ID")
     settings = Settings(_env_file=None) if options.mode == "mock" else Settings()
-    results = run_probes(cases, mode=options.mode, settings=settings)
+    results = run_probes(cases, mode=options.mode, settings=settings, backend=options.database)
     report = {
+        "database": options.database,
         "mode": options.mode,
         "dataset_version": version,
         "dataset_sha256": checksum,

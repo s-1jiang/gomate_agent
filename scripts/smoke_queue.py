@@ -1,4 +1,4 @@
-"""Real RabbitMQ smoke with isolated SQLite, a separate worker process and no provider calls.
+"""Real RabbitMQ smoke with an isolated database, a separate worker process and no provider calls.
 
 Run only against a test broker. The script creates a unique durable queue and deletes it at exit.
 """
@@ -27,6 +27,7 @@ from app.worker import QueueWorker
 def configuration(directory, queue):
     return Settings(
         _env_file=None,
+        database_url=os.environ.get("GOMATE_QUEUE_TEST_DATABASE_URL", ""),
         database_path=Path(directory) / "queue.db",
         task_execution_mode="queue",
         rabbitmq_queue=queue,
@@ -39,7 +40,7 @@ def configuration(directory, queue):
 
 async def worker_process(directory, queue):
     config = configuration(directory, queue)
-    database = Database(config.database_path)
+    database = Database.from_settings(config)
 
     class Model:
         @observe_provider("deepseek", "completion")
@@ -75,7 +76,7 @@ def main():
     child = None
     with tempfile.TemporaryDirectory(prefix="gomate-queue-") as directory:
         config = configuration(directory, queue)
-        database = Database(config.database_path)
+        database = Database.from_settings(config)
         database.migrate()
         try:
             with TestClient(create_app(config)) as first:
@@ -160,6 +161,7 @@ def main():
                 await broker.close()
 
             asyncio.run(cleanup())
+            database.close()
 
 
 if __name__ == "__main__":

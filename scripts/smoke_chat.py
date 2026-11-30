@@ -79,6 +79,7 @@ def main():
         app = create_app(
             Settings(
                 _env_file=None,
+                database_url="",
                 database_path=Path(temporary) / "smoke.db",
                 deepseek_api_key="fake-smoke-key",
                 deepseek_base_url=f"http://127.0.0.1:{provider.server_port}",

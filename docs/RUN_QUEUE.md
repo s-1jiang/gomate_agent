@@ -1,6 +1,6 @@
 # 后台任务与会话切换
 
-Docker 使用 RabbitMQ + 独立 `worker` 容器执行聊天和完整 Supervisor 工作流。网页只负责提交任务、读取进度和展示结果。切换会话、刷新或关闭页面不会发出取消请求，也不影响后台执行。重新打开会话会查询 `/api/v1/conversations/{id}/runs/latest` 恢复状态，结果完成后从 SQLite 加载。
+Docker 使用 RabbitMQ + 独立 `worker` 容器执行聊天和完整 Supervisor 工作流。网页只负责提交任务、读取进度和展示结果。切换会话、刷新或关闭页面不会发出取消请求，也不影响后台执行。重新打开会话会查询 `/api/v1/conversations/{id}/runs/latest` 恢复状态，结果完成后从配置的数据库加载。
 
 ## 数据与执行
 
@@ -15,7 +15,7 @@ flowchart LR
     DB --> UI
 ```
 
-- 提交接口立即返回 `202` 和 Run ID。消息、租约及 `run_jobs` Outbox 在一个 SQLite 事务中保存；RabbitMQ 暂时不可用时仍保留待发布任务。发布成功需 broker confirm，未确认的记录保留并重试。
+- 提交接口立即返回 `202` 和 Run ID。消息、租约及 `run_jobs` Outbox 在同一个数据库事务中保存；RabbitMQ 暂时不可用时仍保留待发布任务。发布成功需 broker confirm，未确认的记录保留并重试。
 - RabbitMQ 队列为 durable quorum queue，消息为 persistent；消费者在结果/终态落库后手动 ACK。固定节点名和独立 `rabbitmq_data` 卷保留 broker 数据。单节点部署不等于高可用集群。
 - 消息只包含版本和 Run ID，不传会话正文、Token 或供应商密钥。Worker 从数据库取得归属用户，沿用原会话权限、任务预算、截止时间和 fencing token。重复投递不会从头重复生成。
 - 默认每个 Worker 最多同时执行两个任务。API 在 queue 模式重启时不会把所有运行任务标成中断。用户主动取消或删除会话后，Worker 通过数据库状态中止并拒绝迟到结果。
@@ -33,7 +33,7 @@ docker compose up -d --build --wait
 docker compose ps
 ```
 
-应看到 `frontend`、`backend`、`worker`、`rabbitmq` 四个服务健康。入口仍由 `GOMATE_WEB_PORT` 控制。API 与 Worker 共用 `gomate_data` 中的 SQLite，但在不同进程内执行；SQLite 仍要求同一台 Docker 主机，不支持把该卷当作跨机器数据库。
+应看到 frontend、backend、worker、rabbitmq 健康；启用 postgres profile 时还应看到 PostgreSQL 健康。入口仍由 GOMATE_WEB_PORT 控制。SQLite 模式需要同一主机的数据卷；跨实例部署使用共享 PostgreSQL 和 queue 模式，配置、事务保护与导入见 [第三阶段说明](POSTGRESQL.md)。
 
 修改模型、地图、Tavily 等执行配置后，需要重新创建 **backend 和 worker**，并刷新 Nginx 的后端解析：
 

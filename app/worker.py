@@ -111,8 +111,8 @@ class QueueWorker:
 
 async def main():
     settings = Settings()
-    database = Database(settings.database_path)
-    database.migrate()
+    database = Database.from_settings(settings)
+    await asyncio.to_thread(database.migrate)
     worker = QueueWorker(database, settings)
     loop = asyncio.get_running_loop()
     for signum in (signal.SIGINT, signal.SIGTERM):
@@ -120,7 +120,10 @@ async def main():
             loop.add_signal_handler(signum, worker.stop.set)
         except NotImplementedError:
             signal.signal(signum, lambda *_: loop.call_soon_threadsafe(worker.stop.set))
-    await worker.run()
+    try:
+        await worker.run()
+    finally:
+        await asyncio.to_thread(database.close)
 
 
 if __name__ == "__main__":

@@ -10,6 +10,7 @@ from uuid import uuid4
 from app.core.errors import AppError, not_found
 from app.core.identity import AuthContext
 from app.db.database import Database
+from app.db.postgres import lock_resource
 from app.db.repositories import now_iso, require_conversation
 from app.schemas.knowledge import DocumentCreate
 
@@ -98,6 +99,7 @@ class KnowledgeRepository:
         }
         slices = list(chunks(content))
         with self.database.connect(write=True) as connection:
+            lock_resource(connection, "knowledge:" + self.auth.user_id)
             if body.session_id:
                 require_conversation(connection, self.auth, body.session_id)
             count = connection.execute(
@@ -145,6 +147,7 @@ class KnowledgeRepository:
 
     def delete(self, document_id: str) -> None:
         with self.database.connect(write=True) as connection:
+            lock_resource(connection, "knowledge:" + self.auth.user_id)
             row = connection.execute(
                 "SELECT id FROM knowledge_documents WHERE user_id = ? AND id = ? "
                 "AND deleted_at IS NULL",

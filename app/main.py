@@ -1,5 +1,7 @@
+import asyncio
 from contextlib import asynccontextmanager
 
+import psycopg
 from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -26,23 +28,24 @@ from app.services.chat import ChatService
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     config = settings or Settings()
-    database = Database(config.database_path)
+    database = Database.from_settings(config)
     chat = ChatService(database, config, DeepSeekClient(config))
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
-        database.migrate()
-        if config.task_execution_mode == "inline":
-            interrupt_pending_runs(database)
-        else:
-            application.state.dispatcher = QueueDispatcher(database, config)
-            application.state.dispatcher.start()
         try:
+            await asyncio.to_thread(database.migrate)
+            if config.task_execution_mode == "inline":
+                await asyncio.to_thread(interrupt_pending_runs, database)
+            else:
+                application.state.dispatcher = QueueDispatcher(database, config)
+                application.state.dispatcher.start()
             yield
         finally:
-            if config.task_execution_mode == "queue":
+            if hasattr(application.state, "dispatcher"):
                 await application.state.dispatcher.close()
             await chat.close()
+            await asyncio.to_thread(database.close)
 
     application = FastAPI(
         title=config.app_name,
@@ -101,6 +104,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     async def http_error(request: Request, exc: HTTPException):
         return error_response(request, f"HTTP_{exc.status_code}", str(exc.detail), exc.status_code)
 
+    @application.exception_handler(psycopg.Error)
+    async def database_error(request: Request, exc):
+        # Driver diagnostics can contain SQL, account names and data; never echo them.
+        return error_response(request, "DATABASE_ERROR", "数据暂时无法处理，请稍后重试", 500)
+
     @application.get("/", include_in_schema=False)
     def root():
         return RedirectResponse("/docs")
@@ -115,7 +123,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             connection.execute("SELECT version FROM schema_migrations LIMIT 1").fetchone()
         result = {
             "status": "ok",
-            "database": "sqlite",
+            "database": database.dialect,
             "task_execution_mode": config.task_execution_mode,
         }
         if config.task_execution_mode == "queue":

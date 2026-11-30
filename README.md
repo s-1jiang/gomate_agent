@@ -19,7 +19,7 @@ docker compose up -d --build --wait
 
 登录时默认勾选“记住账号密码”和“保持登录”。密码由浏览器密码管理器保存，保持登录默认 30 天，关闭后重新打开同一地址可恢复；主动退出或凭证过期后需重新登录。已有旧版本登录需退出后重新登录一次。说明见 [登录与账号记忆](docs/LOGIN.md)。
 
-前后端独立镜像，通过 Nginx 同源转发 API，SQLite 使用命名卷持久化。容器数据库与本机旧数据库独立；详情和停止/重启方式见 [Docker 说明](docs/DOCKER.md)。
+前后端独立镜像，通过 Nginx 同源转发 API，SQLite / PostgreSQL 使用各自命名卷持久化。容器数据库与本机旧数据库独立；详情和停止/重启方式见 [Docker 说明](docs/DOCKER.md)。
 
 ## 不使用 Docker 开发（Windows / PowerShell）
 
@@ -47,12 +47,12 @@ npm.cmd run dev
 
 打开 http://127.0.0.1:5173。前端开发代理默认转发到本机 8000，无需额外配置跨域。
 
-Docker 通过 RabbitMQ 和独立 Worker 执行任务，API 重启与网页会话切换不会取消生成。消息和任务使用事务 Outbox，完成结果保存到 SQLite，再由前端恢复。原生开发默认 inline 单进程调试；两种模式的配置和重启行为见 [后台队列](docs/RUN_QUEUE.md)。
+Docker 通过 RabbitMQ 和独立 Worker 执行任务，API 重启与网页会话切换不会取消生成。消息和任务使用事务 Outbox，完成结果保存到配置的数据库，再由前端恢复。原生开发默认 inline 单进程调试；两种模式的配置和重启行为见 [后台队列](docs/RUN_QUEUE.md)。
 
 ## 已有能力
 
 - `/health/live`、`/health/ready`、OpenAPI 文档与请求 ID。
-- SQLite 版本化迁移、外键、WAL、短事务。
+- SQLite 本地开发与 PostgreSQL 部署、版本化迁移、连接池、跨实例事务及旧数据校验导入，见 [PostgreSQL 说明](docs/POSTGRESQL.md)。
 - 注册、登录、Token 摘要存储、到期验证、注销与持久化登录限速。
 - 用户隔离的会话、消息历史、分页与级联删除。
 - 消息幂等、Run 查询/取消、会话租约、递增 fencing token 与重启中断处理。
@@ -111,7 +111,7 @@ DEFAULT_CITY=首个服务城市
 ```text
 app/
   api/ schemas/ core/       HTTP、数据契约、认证和配置
-  db/migrations/           SQLite 迁移和带身份的 Repository
+  db/migrations/           SQLite 迁移（另有 postgres_migrations/）
   services/                应用服务
   agents/ workflows/       角色注册与工作流状态契约
   memory/ retrieval/       画像和私有检索的扩展入口

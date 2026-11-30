@@ -10,6 +10,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 
 from app.core.errors import AppError
+from app.db.postgres import Connection, lock_resource
 
 logger = logging.getLogger("gomate.security")
 
@@ -29,6 +30,12 @@ def admission_transaction(database, settings):
             write=True, timeout=settings.admission_db_timeout_seconds
         ) as connection:
             yield connection
+    except AppError as exc:
+        if exc.code != "DATABASE_UNAVAILABLE":
+            raise
+        raise AppError(
+            "ADMISSION_UNAVAILABLE", "当前请求较多，请稍后重试", 503, retry_after=1
+        ) from exc
     except sqlite3.OperationalError as exc:
         if getattr(exc, "sqlite_errorcode", 0) & 255 not in {
             sqlite3.SQLITE_BUSY,
@@ -42,10 +49,17 @@ def admission_transaction(database, settings):
 
 def reserve_rules(connection, rules, *, now=None):
     now = time.time() if now is None else now
-    connection.execute("DELETE FROM admission_limits WHERE expires_at<=?", (now,))
+    keys = [
+        (hashlib.sha256((rule.policy + "\0" + rule.subject).encode()).hexdigest(), rule)
+        for rule in rules
+    ]
+    for key, _ in sorted(keys):
+        lock_resource(connection, "quota:" + key)
+    if not isinstance(connection, Connection):
+        connection.execute("DELETE FROM admission_limits WHERE expires_at<=?", (now,))
     pending = []
-    for rule in rules:
-        key = hashlib.sha256((rule.policy + "\0" + rule.subject).encode()).hexdigest()
+    for key, rule in keys:
+        connection.execute("DELETE FROM admission_limits WHERE key=? AND expires_at<=?", (key, now))
         expires = (math.floor(now / rule.seconds) + 1) * rule.seconds
         row = connection.execute("SELECT hits FROM admission_limits WHERE key=?", (key,)).fetchone()
         if row and row["hits"] >= rule.limit:
@@ -60,7 +74,7 @@ def reserve_rules(connection, rules, *, now=None):
     for key, expires in pending:
         connection.execute(
             "INSERT INTO admission_limits(key,hits,expires_at) VALUES (?,1,?) "
-            "ON CONFLICT(key) DO UPDATE SET hits=hits+1",
+            "ON CONFLICT(key) DO UPDATE SET hits=admission_limits.hits+1",
             (key, expires),
         )
 

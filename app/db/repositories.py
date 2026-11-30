@@ -6,10 +6,13 @@ import time
 from datetime import UTC, datetime
 from uuid import uuid4
 
+import psycopg
+
 from app.core.config import Settings
 from app.core.errors import AppError, not_found
 from app.core.identity import AuthContext
 from app.db.database import Database
+from app.db.postgres import Connection, for_update, lock_resource
 
 
 def now_iso() -> str:
@@ -39,14 +42,14 @@ class AuthRepository:
                     "VALUES (?, ?, ?, ?)",
                     (user["id"], username, password_hash, user["created_at"]),
                 )
-        except sqlite3.IntegrityError as exc:
+        except (sqlite3.IntegrityError, psycopg.IntegrityError) as exc:
             raise AppError("USERNAME_TAKEN", "用户名已存在", 409) from exc
         return user
 
     def find_user(self, username: str) -> dict | None:
         with self.database.connect() as connection:
             row = connection.execute(
-                "SELECT * FROM users WHERE username = ?", (username,)
+                "SELECT * FROM users WHERE lower(username) = lower(?)", (username,)
             ).fetchone()
             return dict(row) if row else None
 
@@ -57,9 +60,15 @@ class AuthRepository:
             (f"address:{address}", settings.login_max_attempts * 10),
         ]
         with self.database.connect(write=True) as connection:
-            connection.execute("DELETE FROM login_limits WHERE expires_at <= ?", (now,))
+            for key, _ in sorted(limits):
+                lock_resource(connection, "login:" + key)
+            if not isinstance(connection, Connection):
+                connection.execute("DELETE FROM login_limits WHERE expires_at <= ?", (now,))
             keys = [(hashlib.sha256(key.encode()).hexdigest(), limit) for key, limit in limits]
             for key, limit in keys:
+                connection.execute(
+                    "DELETE FROM login_limits WHERE key=? AND expires_at<=?", (key, now)
+                )
                 row = connection.execute(
                     "SELECT attempts, expires_at FROM login_limits WHERE key = ?", (key,)
                 ).fetchone()
@@ -73,7 +82,7 @@ class AuthRepository:
             for key, _ in keys:
                 connection.execute(
                     "INSERT INTO login_limits(key, attempts, expires_at) VALUES (?, 1, ?) "
-                    "ON CONFLICT(key) DO UPDATE SET attempts = attempts + 1",
+                    "ON CONFLICT(key) DO UPDATE SET attempts = login_limits.attempts + 1",
                     (key, now + settings.login_window_seconds),
                 )
 
@@ -184,6 +193,8 @@ class RunRepository:
 
         now, timestamp = time.time(), now_iso()
         with admission_transaction(self.database, settings) as connection:
+            # Only the short admission decision is serialized, including absent leases.
+            lock_resource(connection, "gomate-run-admission")
             require_conversation(connection, self.auth, session_id)
             previous = connection.execute(
                 "SELECT m.content, r.* FROM messages m JOIN runs r ON r.message_id = m.id "
@@ -283,10 +294,14 @@ class RunRepository:
     def start(self, run_id: str, worker_id: str | None = None) -> dict | None:
         with self.database.connect(write=True) as connection:
             row = connection.execute(
-                "SELECT r.*, l.fencing_token FROM runs r JOIN session_leases l "
-                "ON l.user_id = r.user_id AND l.session_id = r.session_id AND l.run_id = r.id "
-                "WHERE r.user_id = ? AND r.id = ? AND r.status = 'queued' "
-                "AND r.deadline > ? AND l.expires_at > ?",
+                for_update(
+                    connection,
+                    "SELECT r.*, l.fencing_token FROM runs r JOIN session_leases l "
+                    "ON l.user_id = r.user_id AND l.session_id = r.session_id AND l.run_id = r.id "
+                    "WHERE r.user_id = ? AND r.id = ? AND r.status = 'queued' "
+                    "AND r.deadline > ? AND l.expires_at > ?",
+                    of="r,l",
+                ),
                 (self.auth.user_id, run_id, time.time(), time.time()),
             ).fetchone()
             if row is None:
@@ -314,14 +329,17 @@ class RunRepository:
 
     def active(self, run_id: str, fencing_token: int) -> bool:
         with self.database.connect() as connection:
-            return self._active(connection, run_id, fencing_token) is not None
+            return self._active(connection, run_id, fencing_token, lock=False) is not None
 
-    def _active(self, connection, run_id: str, fencing_token: int):
-        return connection.execute(
+    def _active(self, connection, run_id: str, fencing_token: int, *, lock=True):
+        query = (
             "SELECT r.* FROM runs r JOIN session_leases l ON l.user_id = r.user_id "
             "AND l.session_id = r.session_id AND l.run_id = r.id "
             "WHERE r.user_id = ? AND r.id = ? AND r.status = 'running' "
-            "AND r.deadline > ? AND l.expires_at > ? AND l.fencing_token = ?",
+            "AND r.deadline > ? AND l.expires_at > ? AND l.fencing_token = ?"
+        )
+        return connection.execute(
+            for_update(connection, query, of="r,l") if lock else query,
             (self.auth.user_id, run_id, time.time(), time.time(), fencing_token),
         ).fetchone()
 
@@ -357,6 +375,7 @@ class RunRepository:
         from app.retrieval.repository import visible_sources
 
         with self.database.connect(write=True) as connection:
+            lock_resource(connection, "knowledge:" + self.auth.user_id)
             run = self._active(connection, run_id, fencing_token)
             if run is None:
                 return False

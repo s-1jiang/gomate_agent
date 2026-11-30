@@ -37,6 +37,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="gomate-response-") as directory:
         config = Settings(
             _env_file=None,
+            database_url="",
             database_path=Path(directory) / "smoke.db",
             task_execution_mode="inline",
             deepseek_api_key="fake-key",

@@ -2,3 +2,6 @@
 eval/datasets/*.jsonl text eol=lf
 eval/datasets/manifest.json text eol=lf
 eval/security/*.jsonl text eol=lf
+
+scripts/postgres_init.sh text eol=lf
+app/db/postgres_migrations/*.sql text eol=lf

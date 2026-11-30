@@ -93,7 +93,7 @@ def main():
         print("PASS: frontend, proxy, auth, knowledge import, retrieval evidence and session scope")
         print("PASS: owner-scoped metrics and private metrics blocked by frontend")
         if options.check_restart:
-            print("PASS: SQLite knowledge and login survive backend container restart")
+            print("PASS: Database knowledge and login survive backend container restart")
     finally:
         if token:
             if session_id:

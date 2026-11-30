@@ -2,6 +2,7 @@ import time
 from uuid import uuid4
 
 from app.core.identity import AuthContext
+from app.db.postgres import Connection, for_update
 from app.db.repositories import now_iso
 
 
@@ -15,9 +16,15 @@ class QueueRepository:
         now, token = time.time(), str(uuid4())
         with self.database.connect(write=True) as connection:
             row = connection.execute(
-                "SELECT j.run_id FROM run_jobs j JOIN runs r ON r.id = j.run_id "
-                "WHERE j.published_at IS NULL AND j.publish_until <= ? "
-                "AND r.status = 'queued' AND r.deadline > ? ORDER BY j.created_at LIMIT 1",
+                for_update(
+                    connection,
+                    "SELECT j.run_id FROM run_jobs j JOIN runs r ON r.id = j.run_id "
+                    "WHERE j.published_at IS NULL AND j.publish_until <= ? "
+                    "AND r.status = 'queued' AND r.deadline > ? "
+                    "ORDER BY j.created_at, j.run_id LIMIT 1",
+                    of="j",
+                    skip_locked=True,
+                ),
                 (now, now),
             ).fetchone()
             if row is None:
@@ -84,3 +91,13 @@ class QueueRepository:
                 "(SELECT 1 FROM runs r WHERE r.id = session_leases.run_id "
                 "AND r.status NOT IN ('queued', 'running', 'waiting_user'))"
             )
+            if isinstance(connection, Connection):
+                for table in ("admission_limits", "login_limits"):
+                    connection.execute(
+                        "DELETE FROM "
+                        + table
+                        + " WHERE key IN (SELECT key FROM "
+                        + table
+                        + " WHERE expires_at<=? ORDER BY key LIMIT 1000 FOR UPDATE SKIP LOCKED)",
+                        (now,),
+                    )

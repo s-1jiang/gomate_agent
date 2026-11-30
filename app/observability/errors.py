@@ -31,12 +31,18 @@ GROUPS = {
         "KNOWLEDGE_LIMIT",
         "PROMPT_CONTEXT_LIMIT",
     },
-    ("capacity", "application"): {"SYSTEM_CAPACITY", "AUTH_BUSY", "ADMISSION_UNAVAILABLE"},
+    ("capacity", "application"): {
+        "SYSTEM_CAPACITY",
+        "AUTH_BUSY",
+        "ADMISSION_UNAVAILABLE",
+        "DATABASE_UNAVAILABLE",
+    },
     ("configuration", "application"): {
         "PROVIDER_NOT_CONFIGURED",
         "MAP_NOT_CONFIGURED",
         "MAP_DISPLAY_NOT_CONFIGURED",
         "PROVIDER_BAD_REQUEST",
+        "MIGRATION_CHANGED",
     },
     ("provider_auth", "provider"): {
         "PROVIDER_AUTH_FAILED",
@@ -87,6 +93,7 @@ GROUPS = {
         "INVALID_MAP_ARGUMENT",
         "INVALID_ROUTE_ARGUMENT",
         "PROMPT_BOUNDARY_ERROR",
+        "DATABASE_ERROR",
     },
 }
 CLASSIFICATIONS = {
