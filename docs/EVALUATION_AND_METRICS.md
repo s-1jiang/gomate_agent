@@ -14,7 +14,7 @@
 
 ## 错误与业务结果
 
-HTTP 错误增加 `category` / `origin`；Run 输出增加 `error_category` / `error_origin`，原错误码与用户文案不变。分类只依据服务端错误码，不匹配用户或供应商的自由文本。
+HTTP 错误包含 `category` / `origin`，Run 包含 `error_category` / `error_origin`。分类依据服务端错误码，不匹配用户或供应商的自由文本。
 
 | 示例 | 分类 | 来源 |
 | --- | --- | --- |

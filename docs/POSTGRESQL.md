@@ -109,7 +109,7 @@ python -m eval.runner --mode mock --database postgresql --split test --output-di
 python -m eval.security_runner --mode mock --database postgresql --output-dir eval/reports/postgres-security
 ```
 
-测试和评测每次创建随机隔离 schema，并在结束后删除自己创建的 schema，不使用应用的 `DATABASE_URL`。未显式设置 PostgreSQL 测试 URL 时，对应用例跳过；模拟模式只检查程序契约，不证明模型推荐质量或生产吞吐量。功能数据集保持 gomate-public-v1.1，未修改冻结测试文件。
+测试和评测每次创建随机隔离 schema，结束后清理，不使用应用的 `DATABASE_URL`。未设置 PostgreSQL 测试 URL 时，对应用例跳过。功能数据集及模拟评测范围见 [评测指南](../eval/README.md)。
 
 `python -m scripts.smoke_queue_postgres` 还需要独立测试 RabbitMQ 配置，覆盖独立 Worker、API 重启、重复投递与结果恢复；不要对业务 broker 运行。CI 使用 PostgreSQL / RabbitMQ 服务执行相应用例，并上传评测报告。
 

@@ -5,7 +5,7 @@
 | 文档 | 内容 |
 | --- | --- |
 | [快速启动](../README.md) | Docker 启动、主要配置与代码入口 |
-| [开发指南](../CONTRIBUTING.md) | 原生开发、测试与修改约定 |
+| [参与开发](../CONTRIBUTING.md) | 本地启动、提交检查与问题反馈 |
 | [Docker](DOCKER.md) | 服务、端口、数据卷、重启与联调 |
 | [PostgreSQL](POSTGRESQL.md) | 连接池、并发事务、迁移与备份 |
 | [供应商](PROVIDERS.md) | DeepSeek、高德和 Tavily 配置 |
@@ -29,6 +29,6 @@
 - [评测指南](../eval/README.md)：数据集、评分、模拟和真实模式。
 - [指标与诊断](EVALUATION_AND_METRICS.md)：错误分类、个人诊断与内部指标。
 - [安全设计](SECURITY_PHASE2.md)：提示词信任边界、工具授权和入口准入。
-- [初始需求设计](../GOMATE_PROJECT_FRAMEWORK.md)：产品目标与早期设计，实际支持范围以实现状态为准。
+- [设计说明](../GOMATE_PROJECT_FRAMEWORK.md)：产品目标、协作流程、主要取舍与后续方向。
 
 历史测试记录保存在 `eval/*BASELINE.md` 和 `eval/security/BASELINE.md`。记录中的日期、样例和环境用于复现当时结果，当前版本的测试状态以 CI 与重新运行的报告为准。

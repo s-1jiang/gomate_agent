@@ -29,7 +29,7 @@ flowchart LR
     Gateway --> Providers[DeepSeek / 高德 / Tavily]
 ```
 
-Supervisor 负责规划、分派和审查；下属 Agent 负责研究候选与编排行程。行程阶段候选不足时可返回研究阶段，路线、时间和来源另由程序校验。恢复次数、返工轮数和调用预算都有上限。实现见 [多 Agent 运行时](docs/AGENT_RUNTIME.md)。
+Supervisor 负责规划、分派和审查。`places`、`activity`、`dining` 三类研究角色共用地点研究实现，`itinerary` 负责行程编排。候选不足时可返回研究阶段；路线、时间和来源由程序校验。恢复、返工和调用预算的处理见 [多 Agent 运行时](docs/AGENT_RUNTIME.md)。
 
 ## 快速启动
 
@@ -100,4 +100,4 @@ python -m eval.runner --mode mock --split dev --output-dir eval/reports/dev
 
 文档入口：[文档索引](docs/README.md) · [实现状态](docs/IMPLEMENTATION_STATUS.md) · [行程规划](docs/ITINERARY.md) · [聊天与来源](docs/CHAT_AND_RAG.md) · [混合检索](docs/RAG.md) · [安全设计](docs/SECURITY_PHASE2.md)。
 
-混合检索的模型、存储与索引配置见 [RAG 文档](docs/RAG.md)，未配置 Key 时保留 BM25。自动偏好抽取、MCP 服务、天气和实际预约仍在规划中。完整费用、营业时间及现场情况需要额外核实。历史测试结果见 [运行时测试记录](eval/AGENT_RUNTIME_BASELINE.md)，并发容量需通过部署环境的专项压测确定。
+自动偏好抽取、MCP 服务、天气和实际预约尚未接入；费用与营业时间的校验范围见 [实现状态](docs/IMPLEMENTATION_STATUS.md)。历史测试结果见 [运行时测试记录](eval/AGENT_RUNTIME_BASELINE.md)，部署容量需在目标环境压测。

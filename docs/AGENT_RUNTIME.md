@@ -1,6 +1,6 @@
 # 多 Agent 执行与恢复
 
-Supervisor 保留规划、分派、审查、定向返工的职责。新增 `app/runtime` 作为所有模型角色和地图/网页工具的共同执行入口，使用现有 PostgreSQL、Outbox 和 RabbitMQ，不引入新的编排服务。
+Supervisor 负责规划、分派、审查和定向返工。`app/runtime` 统一执行各角色的模型请求和地图/网页工具调用，将检查点、预算与用量保存在数据库中。
 
 ```mermaid
 flowchart TD
@@ -29,7 +29,7 @@ flowchart TD
 
 ## 跨进程预算与供应商保护
 
-生产 PostgreSQL 使用事务与共享锁进行模型准入；SQLite 保留单机开发支持。数据库事务不覆盖网络等待。默认值均可在 `.env` 配置，修改后重新创建 backend 和 worker。
+多实例部署使用 PostgreSQL 事务与共享锁进行模型准入，SQLite 用于单机开发。网络等待期间不持有数据库事务。以下参数在 `.env` 中配置，更新方式见 [Docker 文档](DOCKER.md)。
 
 | 配置 | 默认值 | 含义 |
 | --- | --- | --- |
@@ -50,7 +50,7 @@ flowchart TD
 
 Token 采用“调用前预留、收到 usage 后结算”。输入使用 UTF-8 字节数加消息封装余量保守估算，输出按该阶段上限预留；结算使用供应商实际 usage。未知用量继续保留预留额度。实际用量超过预留时仍记账并停止任务。分钟额度使用固定窗口，部署容量另需压测。
 
-角色继续共用原 Run 的工具/外部请求/模型次数上限。搜索参数生成最多使用 512 输出 Token，其他角色保留原输出容量；不裁切大模型决定的推荐数量。审查只传一次候选内容，返工传必要字段，减少重复上下文。
+所有角色共用同一 Run 的工具、外部请求和模型次数上限。搜索参数生成最多使用 512 输出 Token，其他阶段使用配置的输出上限。审查请求只包含一份候选正文，返工传入反馈和必要的旧结果。
 
 ## 金额与对账
 
@@ -72,7 +72,7 @@ docker compose exec -T backend python -m app.runtime.reconcile --call-id CALL_ID
 
 ## 决策、诊断和边界
 
-行程草案或审查可以返回有约束的 `research` 决策，由 Supervisor 重新分派候选搜索，保留原城市、时间及硬约束。重复反馈且结果没有实质变化时停止返工，时间戳与任务版本不会伪装成进展。已有行程路线/时长/来源的确定性校验继续保留。
+行程草案或审查可以返回 `research` 决策，由 Supervisor 补充候选搜索，保留原城市、时间及硬约束。`ProgressGuard` 对反馈和结果计算摘要，排除时间戳、任务版本等非实质变化；重复状态会终止返工。路线、时长和来源另由程序校验。
 
 - `GET /api/v1/runs/{id}/execution`：仅归属用户可读，返回 trace ID、阶段、耗时、复用次数、调用状态与用量，不返回 Prompt、节点输出或密钥。
 - `GET /api/v1/usage/budget`：当前用户 UTC 日额度，包含未知预留。
@@ -82,6 +82,6 @@ docker compose exec -T backend python -m app.runtime.reconcile --call-id CALL_ID
 
 ## 升级与验收
 
-数据库迁移新增 `0007`。升级前停止接收新请求、等待活跃任务结束、停止 backend/worker 并备份 PostgreSQL；用新镜像迁移后一起启动 API/Worker，重建 frontend 更新 Nginx 解析。保留业务卷和备份，不执行 `down -v`。旧运行中的任务没有检查点，不会被当成可恢复的新任务。
+检查点与模型账本由迁移 `0007_agent_runtime.sql` 创建。更新前停止接收新请求，等待活跃任务结束，停止 backend/worker 并备份数据库；用新镜像迁移后一起启动 API/Worker，再重建 frontend 更新 Nginx 解析。保留数据卷和备份，`down -v` 会删除命名卷。升级前没有检查点的旧任务不能自动恢复。
 
-验收命令及边界见 [运行时验收记录](../eval/AGENT_RUNTIME_BASELINE.md)。`scripts.smoke_runtime_recovery` 需要专用测试 PostgreSQL 与 RabbitMQ，使用假模型，强制终止真实 Worker 子进程；不要使用业务 broker。CI 同时保留开发/冻结功能集与安全探针。批量模拟评测提高分钟额度并关闭模拟熔断，单独测试覆盖真实默认准入/熔断策略；模拟通过率不能当作推荐质量、抗语义注入能力或生产并发容量。
+`scripts.smoke_runtime_recovery` 在专用 PostgreSQL 和 RabbitMQ 上运行假模型，强制终止 Worker 子进程后检查恢复行为；该脚本不适合业务环境。CI 另运行开发集、冻结集和安全探针。批量模拟评测会提高分钟额度并关闭模拟熔断，默认策略由独立测试覆盖。测试记录与复现方式见 [运行时测试记录](../eval/AGENT_RUNTIME_BASELINE.md)，评测口径见 [评测指南](../eval/README.md)。
