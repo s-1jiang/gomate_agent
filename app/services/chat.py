@@ -13,7 +13,7 @@ from app.integrations.contracts import ChatMessage, LanguageModel
 from app.integrations.tavily import TavilyClient
 from app.observability.provider import record_run
 from app.observability.repository import ObservationRepository
-from app.retrieval.repository import KnowledgeRepository
+from app.retrieval.service import RetrievalService
 from app.runtime.execution import AgentRuntime, ModelGateway
 from app.security.prompting import before_request
 from app.tools.budget import RunBudget
@@ -93,6 +93,7 @@ class ChatService:
         self.tasks: dict[tuple[str, str], asyncio.Task] = {}
         self.map_provider = AMapClient(settings)
         self.web_provider = TavilyClient(settings)
+        self.retrieval = RetrievalService(database, settings)
 
     async def _answer(self, repository, auth, run, budget, runtime=None):
         history = await asyncio.to_thread(
@@ -106,11 +107,15 @@ class ChatService:
             query = previous[-1][-1000:] + "\n" + query
         if not runtime or not run.get("context_hash"):
             await budget.reserve("tool")
-        sources = await asyncio.to_thread(
-            KnowledgeRepository(self.database, auth).search,
+        retrieval = await self.retrieval.search(
+            auth,
             run["session_id"],
             query,
+            budget=budget,
+            run=run,
+            runtime=runtime,
         )
+        sources = retrieval["sources"]
         budget.remaining()
         prompt = make_prompt(history, sources, self.settings.chat_history_chars)
         if runtime:

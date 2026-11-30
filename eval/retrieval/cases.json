@@ -1,0 +1,28 @@
+{
+  "version": "gomate-retrieval-v1",
+  "description": "公开编写的虚构知识库，仅用于检索评测，不作为真实地点或营业信息。",
+  "documents": [
+    {"id": "reading", "title": "示例校区自习室", "content": "馆内设有安静阅读区，禁止大声交谈。提供书桌、电源插座和无线网络，适合复习、阅读和短暂小憩。"},
+    {"id": "light_food", "title": "示例食堂清淡窗口", "content": "窗口供应清蒸鱼、炖菜和杂粮饭，可要求不放辣椒。套餐以少油少盐为主，适合不吃辣的用餐需求。"},
+    {"id": "sports", "title": "示例室内球馆", "content": "馆内提供羽毛球和乒乓球场地，需提前预约。雨天可在室内运动，场地可借用球拍。"},
+    {"id": "accessible", "title": "示例滨河步道", "content": "步道入口有无障碍坡道，路面平整，沿线提供长椅。轮椅和婴儿车可通行，适合减少台阶的休闲路线。"},
+    {"id": "exhibition", "title": "示例城市展览馆", "content": "常设展以城市历史和旧照片为主题，展区位于室内。参观通常需要一到两小时，可在降雨天气安排。"},
+    {"id": "budget", "title": "示例免费活动清单", "content": "校园公园和滨河步道无需门票，可散步、拍照或野餐。预算有限时，可自带饮水并选择公共交通。"},
+    {"id": "coffee", "title": "示例咖啡馆笔记", "content": "提供咖啡、茶和甜点，午后可以休息聊天。周末晚间经常举办音乐活动，环境较热闹。"},
+    {"id": "transport", "title": "示例公交出行笔记", "content": "出行前查询公交线路与末班车时间。遇到夜间返程需求，应提前确认换乘站点，并为步行和候车预留时间。"}
+  ],
+  "queries": [
+    {"id": "read-direct", "query": "哪里适合安静阅读？", "relevant": ["reading"]},
+    {"id": "read-synonym", "query": "想找个能插电脑电源、专心备考的地方。", "relevant": ["reading"]},
+    {"id": "food-direct", "query": "有没有不放辣椒、少油少盐的饭？", "relevant": ["light_food"]},
+    {"id": "food-synonym", "query": "肠胃比较敏感，想吃口味温和的正餐。", "relevant": ["light_food"]},
+    {"id": "sport-direct", "query": "雨天想打羽毛球，要预约吗？", "relevant": ["sports"]},
+    {"id": "sport-synonym", "query": "下雨还想锻炼身体，有能租器材的室内场地吗？", "relevant": ["sports"]},
+    {"id": "accessible", "query": "带坐轮椅的长辈散步，尽量避开台阶。", "relevant": ["accessible"]},
+    {"id": "stroller", "query": "推婴儿车出去，有平坦并能坐下休息的路线吗？", "relevant": ["accessible"]},
+    {"id": "rain-culture", "query": "天气不好想了解本地过去的生活，去哪参观？", "relevant": ["exhibition"]},
+    {"id": "free", "query": "尽量不花钱出去拍照，推荐什么活动？", "relevant": ["budget"]},
+    {"id": "music", "query": "周末晚上想喝咖啡、听音乐。", "relevant": ["coffee"]},
+    {"id": "last-bus", "query": "晚上坐公交回来，最需要提前确认什么？", "relevant": ["transport"]}
+  ]
+}

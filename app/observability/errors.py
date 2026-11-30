@@ -28,6 +28,9 @@ GROUPS = {
         "MODEL_RESULT_UNKNOWN",
         "STEP_BUSY",
         "RECONCILIATION_CONFLICT",
+        "RAG_CONTEXT_CHANGED",
+        "RAG_JOB_CHANGED",
+        "RAG_DOCUMENT_DELETED",
     },
     ("capacity", "client"): {
         "RATE_LIMITED",
@@ -39,6 +42,8 @@ GROUPS = {
         "COST_BUDGET_EXCEEDED",
         "MODEL_RATE_LIMITED",
         "STEP_OUTPUT_TOO_LARGE",
+        "RAG_INPUT_BUDGET",
+        "RAG_RATE_LIMITED",
     },
     ("capacity", "application"): {
         "SYSTEM_CAPACITY",
@@ -47,6 +52,8 @@ GROUPS = {
         "DATABASE_UNAVAILABLE",
         "MODEL_CAPACITY",
         "MODEL_CIRCUIT_OPEN",
+        "RAG_CAPACITY",
+        "RAG_VECTOR_CAPACITY",
     },
     ("configuration", "application"): {
         "PROVIDER_NOT_CONFIGURED",
@@ -54,12 +61,15 @@ GROUPS = {
         "MAP_DISPLAY_NOT_CONFIGURED",
         "PROVIDER_BAD_REQUEST",
         "MIGRATION_CHANGED",
+        "RAG_NOT_CONFIGURED",
+        "RAG_VECTOR_UNAVAILABLE",
     },
     ("provider_auth", "provider"): {
         "PROVIDER_AUTH_FAILED",
         "MAP_AUTH_FAILED",
         "ROUTE_AUTH_FAILED",
         "WEB_AUTH_FAILED",
+        "RAG_PROVIDER_AUTH",
     },
     ("provider_capacity", "provider"): {
         "PROVIDER_RATE_LIMITED",
@@ -67,6 +77,7 @@ GROUPS = {
         "MAP_RATE_LIMITED",
         "ROUTE_RATE_LIMITED",
         "WEB_RATE_LIMITED",
+        "RAG_PROVIDER_QUOTA",
     },
     ("provider_unavailable", "provider"): {
         "PROVIDER_UNAVAILABLE",
@@ -76,12 +87,14 @@ GROUPS = {
         "ROUTE_UNAVAILABLE",
         "WEB_UNAVAILABLE",
         "MAP_DISPLAY_UNAVAILABLE",
+        "RAG_PROVIDER_UNAVAILABLE",
     },
     ("provider_output", "provider"): {
         "INVALID_PROVIDER_RESPONSE",
         "INVALID_MAP_OUTPUT",
         "INVALID_ROUTE_OUTPUT",
         "INVALID_WEB_OUTPUT",
+        "RAG_PROVIDER_RESPONSE",
     },
     ("model_output", "model"): {
         "EMPTY_MODEL_OUTPUT",
@@ -92,7 +105,12 @@ GROUPS = {
         "STALE_REVIEW",
         "STALE_AGENT_RESULT",
     },
-    ("provider_timeout", "provider"): {"LLM_TIMEOUT", "MAP_TIMEOUT", "ROUTE_TIMEOUT"},
+    ("provider_timeout", "provider"): {
+        "LLM_TIMEOUT",
+        "MAP_TIMEOUT",
+        "ROUTE_TIMEOUT",
+        "RAG_PROVIDER_TIMEOUT",
+    },
     ("business_constraint", "business"): {
         "ROUTE_NOT_FOUND",
         "ROUTE_CITY_UNKNOWN",
@@ -108,6 +126,11 @@ GROUPS = {
         "INVALID_JOB_CLAIM",
         "MODEL_USAGE_OVERRUN",
         "STEP_FAILED",
+        "RAG_INDEX_FAILED",
+        "RAG_INDEX_INVALID",
+        "RAG_RESULT_UNKNOWN",
+        "RAG_USAGE_UNKNOWN",
+        "RAG_USAGE_OVERRUN",
         "RECOVERY_PENDING",
         "INVALID_MAP_ARGUMENT",
         "INVALID_ROUTE_ARGUMENT",

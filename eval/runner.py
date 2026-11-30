@@ -104,6 +104,8 @@ def run_cases(cases, *, mode, settings=None, backend="sqlite"):
             }
         )
         if mode == "mock":
+            config.rag_mode = "lexical"
+            config.rag_api_key = ""
             config.model_circuit_enabled = False
             config.deepseek_api_key = config.amap_web_service_key = "evaluation-fake-key"
             config.tavily_api_key = ""

@@ -1,10 +1,8 @@
-"""Small, local lexical retriever. No embedding or reranking service is implied."""
+"""Private documents, source authorization and synchronous BM25 compatibility API."""
 
 import hashlib
 import json
-import math
-import re
-from collections import Counter
+import time
 from uuid import uuid4
 
 from app.core.errors import AppError, not_found
@@ -12,6 +10,10 @@ from app.core.identity import AuthContext
 from app.db.database import Database
 from app.db.postgres import lock_resource
 from app.db.repositories import now_iso, require_conversation
+from app.retrieval.provider import configured, profile
+from app.retrieval.ranking import terms as terms
+from app.retrieval.service import sources_for
+from app.retrieval.store import RetrievalStore, index_chunk
 from app.schemas.knowledge import DocumentCreate
 
 
@@ -35,16 +37,6 @@ def chunks(content: str):
             previous_line = line_number
     if pieces:
         yield "".join(pieces), start, previous_line
-
-
-def terms(text: str) -> Counter:
-    result = Counter(re.findall(r"[a-z0-9_]+", text.casefold()))
-    for word in re.findall(r"[\u3400-\u9fff]+", text):
-        if len(word) == 1:
-            result[word] += 1
-        else:
-            result.update(word[index : index + 2] for index in range(len(word) - 1))
-    return result
 
 
 def visible_sources(connection, auth: AuthContext, session_id: str, sources: list) -> list:
@@ -85,7 +77,7 @@ class KnowledgeRepository:
     def __init__(self, database: Database, auth: AuthContext):
         self.database, self.auth = database, auth
 
-    def create(self, body: DocumentCreate) -> dict:
+    def create(self, body: DocumentCreate, *, settings=None) -> dict:
         content = body.content.replace("\r\n", "\n").replace("\r", "\n")
         item = {
             "id": str(uuid4()),
@@ -129,7 +121,25 @@ class KnowledgeRepository:
                     for text, start, end in slices
                 ],
             )
-        return {**item, "chunk_count": len(slices)}
+            for row in connection.execute(
+                "SELECT c.*,d.title FROM knowledge_chunks c JOIN knowledge_documents d "
+                "ON c.document_id=d.id AND c.user_id=d.user_id WHERE d.user_id=? AND d.id=?",
+                (self.auth.user_id, item["id"]),
+            ).fetchall():
+                index_chunk(connection, dict(row))
+            enabled = settings is not None and configured(settings)
+            if enabled:
+                connection.execute(
+                    "INSERT INTO knowledge_index_jobs(id,user_id,document_id,profile,"
+                    "state,updated_at) "
+                    "VALUES (?,?,?,?,'pending',?)",
+                    (str(uuid4()), self.auth.user_id, item["id"], profile(settings), time.time()),
+                )
+        return {
+            **item,
+            "chunk_count": len(slices),
+            "index_status": "pending" if enabled else "disabled",
+        }
 
     def list_documents(self, session_id: str | None) -> list[dict]:
         with self.database.connect() as connection:
@@ -163,6 +173,11 @@ class KnowledgeRepository:
                 "DELETE FROM knowledge_chunks WHERE user_id = ? AND document_id = ?",
                 (self.auth.user_id, document_id),
             )
+            connection.execute(
+                "UPDATE knowledge_index_jobs SET state='failed',error_code='RAG_DOCUMENT_DELETED',"
+                "lease_until=0 WHERE document_id=? AND user_id=?",
+                (document_id, self.auth.user_id),
+            )
             snapshots = connection.execute(
                 "SELECT id, sources_json FROM messages WHERE user_id = ? AND sources_json != '[]'",
                 (self.auth.user_id,),
@@ -183,45 +198,6 @@ class KnowledgeRepository:
                 )
 
     def search(self, session_id: str, query: str, limit: int = 5) -> list[dict]:
-        query_terms = terms(query)
-        with self.database.connect() as connection:
-            require_conversation(connection, self.auth, session_id)
-            # Authorization happens before scoring/top-k, including session visibility.
-            rows = connection.execute(
-                "SELECT c.*, d.title, d.source_ref, d.session_id, d.document_version, "
-                "d.content_hash AS document_hash FROM knowledge_chunks c "
-                "JOIN knowledge_documents d ON c.document_id = d.id AND c.user_id = d.user_id "
-                "WHERE d.user_id = ? AND d.deleted_at IS NULL "
-                "AND (d.session_id IS NULL OR d.session_id = ?) ORDER BY d.id, c.start_line, c.id",
-                (self.auth.user_id, session_id),
-            ).fetchall()
-        scored = []
-        for row in rows:
-            counts = terms(row["text"] + " " + row["title"])
-            score = sum(math.log1p(counts[term]) for term in query_terms if term in counts)
-            if score:
-                scored.append((score / math.sqrt(max(1, sum(counts.values()))), row))
-        scored.sort(key=lambda item: item[0], reverse=True)
-        retrieved_at = now_iso()
-        return [
-            {
-                "label": f"R{index}",
-                "source_kind": "private_knowledge",
-                "scope": "session" if row["session_id"] else "user",
-                "document_id": row["document_id"],
-                "document_version": row["document_version"],
-                "chunk_id": row["id"],
-                "title": row["title"],
-                "source_ref": row["source_ref"],
-                "start_line": row["start_line"],
-                "end_line": row["end_line"],
-                "excerpt": row["text"],
-                "content_hash": row["content_hash"],
-                "document_hash": row["document_hash"],
-                "retrieval_method": "lexical",
-                "retrieved_at": retrieved_at,
-                "cited": False,
-                "available": True,
-            }
-            for index, (_, row) in enumerate(scored[:limit], 1)
-        ]
+        store = RetrievalStore(self.database, self.auth)
+        ranking = store.lexical(session_id, query, limit)
+        return sources_for(store.authorize(session_id, [item[0] for item in ranking]))

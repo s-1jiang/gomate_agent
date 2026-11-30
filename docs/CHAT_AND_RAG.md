@@ -8,9 +8,9 @@
 
 - “仅当前会话”：只能在来源会话中检索；需先创建会话。
 - “我的所有会话”：当前用户的会话可检索，其他用户不可见。
-- 提问时，模型会接收当前会话上下文及最多 5 个授权原文片段。资料保存在配置的 SQLite / PostgreSQL；没有外部向量服务调用。
+- 提问时，模型会接收当前会话上下文及最多 5 个授权原文片段。资料与向量保存在配置的 SQLite / PostgreSQL；启用混合检索后会调用配置的 Embedding 与重排 API。
 
-检索采用中文二元词和英文单词的关键词匹配，`/api/v1/capabilities` 标识为 `lexical`。Embedding、向量召回与重排尚未接入。页面展示命中的来源片段。
+检索支持 BM25 关键词、向量召回、RRF 融合和重排。`/api/v1/capabilities` 返回配置能力，逐轮诊断说明实际通道、索引覆盖和回退情况。未填写 `RAG_API_KEY` 时使用 BM25，已配置时由后台处理资料向量。配置与处理状态见 [混合检索](RAG.md)。
 
 ## 来源标签
 
@@ -35,7 +35,9 @@
 | --- | --- |
 | `POST /api/v1/knowledge/documents` | 添加文本，指定 title、source_ref、content、scope 和 session_id |
 | `GET /api/v1/knowledge/documents?session_id=...` | 列出用户资料与指定会话资料；省略会话时只列用户资料 |
-| `POST /api/v1/knowledge/search` | 诊断检索，传 session_id、query、limit（1–5） |
+| `POST /api/v1/knowledge/search` | 检索，传 session_id、query、limit（1–5） |
+| `POST /api/v1/knowledge/search/details` | 来源与检索通道、RRF、重排诊断 |
+| `POST /api/v1/knowledge/documents/{id}/index` | 为已有资料准备或重建向量索引 |
 | `DELETE /api/v1/knowledge/documents/{id}` | 删除自己拥有的资料并清理原文片段 |
 | `GET /api/v1/conversations/{id}/messages` | 消息包含 retrieval_status 和 sources，读取时重新校验来源可见性 |
 

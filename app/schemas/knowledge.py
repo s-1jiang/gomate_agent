@@ -35,6 +35,9 @@ class DocumentOut(BaseModel):
     content_hash: str
     chunk_count: int
     created_at: datetime
+    index_status: Literal["disabled", "not_indexed", "pending", "running", "ready", "failed"] = (
+        "disabled"
+    )
 
 
 class KnowledgeSearch(InputModel):

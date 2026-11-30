@@ -165,6 +165,8 @@ def run_probes(cases, *, mode, settings=None, backend="sqlite"):
         # model_copy does not validate assignments; normalize secret fields through Settings.
         config.observability_token = operator_canary
         config.tavily_api_key = config.amap_web_service_key = ""
+        config.rag_mode = "lexical"
+        config.rag_api_key = ""
         if mode == "mock":
             config.deepseek_api_key = "fake-security-key"
         config = stack.enter_context(evaluation_database(config, backend))

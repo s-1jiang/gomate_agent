@@ -86,6 +86,46 @@ def test_nonempty_target_is_not_overwritten(source, pg_database):
         assert connection.execute("SELECT COUNT(*) FROM messages").fetchone()[0] == 0
 
 
+def test_snapshot_preserves_vectors_and_retrieval_allocations(source, pg_database):
+    import json
+
+    from app.retrieval.provider import RetrievalProvider
+    from app.retrieval.store import RetrievalStore
+
+    path, database, auth, _ = source
+    settings = Settings(_env_file=None, database_url="", database_path=path)
+    with database.connect() as connection:
+        chunk = dict(connection.execute("SELECT * FROM knowledge_chunks LIMIT 1").fetchone())
+    job = RetrievalStore(database, auth).enqueue(chunk["document_id"], "test-profile")
+    with database.connect(write=True) as connection:
+        connection.execute(
+            "INSERT INTO knowledge_embeddings(chunk_id,user_id,profile,dimensions,"
+            "content_hash,embedding_json) "
+            "VALUES (?,?,?,2,?,?)",
+            (
+                chunk["id"],
+                auth.user_id,
+                "test-profile",
+                chunk["content_hash"],
+                json.dumps([0.6, 0.8]),
+            ),
+        )
+    provider = RetrievalProvider(database, settings)
+    call = provider.reserve(auth, "embeddings", 300)
+    provider.sent(call, auth)
+    provider.settle(call, sent=True, code="RAG_USAGE_UNKNOWN")
+    assert transfer(path, pg_database, mode="apply")["status"] == "imported"
+    with pg_database.connect() as connection:
+        row = connection.execute(
+            "SELECT state,input_units FROM retrieval_provider_calls WHERE id=?", (call,)
+        ).fetchone()
+        assert tuple(row) == ("unknown", 300)
+        assert json.loads(
+            connection.execute("SELECT embedding_json FROM knowledge_embeddings").fetchone()[0]
+        ) == [0.6, 0.8]
+        assert connection.execute("SELECT id FROM knowledge_index_jobs").fetchone()[0] == job["id"]
+
+
 def test_failed_verification_rolls_back_every_imported_table(source, pg_database, monkeypatch):
     from app.db import transfer as module
 

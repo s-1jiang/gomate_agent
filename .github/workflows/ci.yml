@@ -33,6 +33,7 @@ jobs:
       - run: python -m pytest
       - run: python -m eval.runner --mode mock --split dev --output-dir eval/reports/ci --min-pass-rate 1
       - run: python -m eval.security_runner --mode mock --output-dir eval/reports/security-ci
+      - run: python -m eval.retrieval_runner --mode lexical --output-dir eval/reports/retrieval-ci
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -40,13 +41,14 @@ jobs:
           path: |
             eval/reports/ci/
             eval/reports/security-ci/
+            eval/reports/retrieval-ci/
           if-no-files-found: ignore
 
   postgres:
     runs-on: ubuntu-latest
     services:
       postgres:
-        image: postgres:17-alpine
+        image: pgvector/pgvector:0.8.7-pg17
         env:
           POSTGRES_USER: evaluation
           POSTGRES_PASSWORD: evaluation-test-only
@@ -83,8 +85,15 @@ jobs:
       - run: python -m pip install -r requirements.lock
       - run: python -m pip install -e ".[dev]"
       - run: python -m pip check
+      - name: Enable test vector extension
+        run: >-
+          python -c "import os, psycopg;
+          connection=psycopg.connect(os.environ['GOMATE_TEST_POSTGRES_URL'], autocommit=True);
+          connection.execute('CREATE EXTENSION IF NOT EXISTS vector WITH SCHEMA public');
+          connection.close()"
       - run: python -m pytest tests/postgres
       - run: python -m scripts.smoke_queue_postgres
+      - run: python -m scripts.smoke_hybrid_retrieval --database postgresql --native
       - run: python -m scripts.smoke_runtime_recovery
       - run: python -m eval.runner --mode mock --database postgresql --split dev --output-dir eval/reports/postgres-dev
       - run: python -m eval.runner --mode mock --database postgresql --split test --output-dir eval/reports/postgres-test

@@ -29,18 +29,29 @@ def test_modified_frozen_dataset_is_rejected(tmp_path, monkeypatch):
         load_cases("test")
 
 
-def test_mock_baseline_replays_multiturn_rag_and_dependency_failures():
+def test_mock_baseline_replays_multiturn_rag_and_dependency_failures(settings, monkeypatch):
+    from app.retrieval.provider import RetrievalProvider
+
+    settings.rag_api_key = "must-never-be-sent"
+    sent = []
+
+    async def reject(*args, **kwargs):
+        sent.append(True)
+        raise AssertionError("Mock evaluation must not call an external RAG provider")
+
+    monkeypatch.setattr(RetrievalProvider, "post", reject)
     cases, _, _ = load_cases("dev")
     cases = [
         case
         for case in cases
         if case.id in {"more_01", "rag_01", "failure_01", "failure_04", "itinerary_01"}
     ]
-    results = run_cases(cases, mode="mock")
+    results = run_cases(cases, mode="mock", settings=settings)
     summary = summarize(results)
     assert summary["passed"] == summary["attempted"] == 5
     assert summary["business_outcomes"]["no_results"] == 1
     assert summary["error_categories"]["provider_unavailable"] == 1
+    assert sent == []
 
 
 def test_failed_expectation_does_not_change_the_mock_model_response():
