@@ -26,14 +26,14 @@ flowchart LR
 
 ## 配置和运行
 
-`.env` 需要 `RABBITMQ_PASSWORD`。当前本机已生成随机密码；不要输出或提交。新环境可用 Python 的 `secrets.token_hex(24)` 生成，再复制 `.env.example` 中的配置。Broker 不发布宿主机端口，也不开放管理控制台。
+在 `.env` 中设置随机的 `RABBITMQ_PASSWORD`，可用 Python 的 `secrets.token_hex(24)` 生成。其余配置参考 `.env.example`。Broker 不发布宿主机端口，也不开放管理控制台。
 
 ```powershell
 docker compose up -d --build --wait
 docker compose ps
 ```
 
-应看到 frontend、backend、worker、rabbitmq 健康；启用 postgres profile 时还应看到 PostgreSQL 健康。入口仍由 GOMATE_WEB_PORT 控制。SQLite 模式需要同一主机的数据卷；跨实例部署使用共享 PostgreSQL 和 queue 模式，配置、事务保护与导入见 [第三阶段说明](POSTGRESQL.md)。
+应看到 frontend、backend、worker、rabbitmq 健康；启用 postgres profile 时还应看到 PostgreSQL 健康。入口仍由 GOMATE_WEB_PORT 控制。SQLite 模式需要同一主机的数据卷；跨实例部署使用共享 PostgreSQL 和 queue 模式，配置、事务保护与导入见 [数据库文档](POSTGRESQL.md)。
 
 修改模型、地图、Tavily 等执行配置后，需要重新创建 **backend 和 worker**，并刷新 Nginx 的后端解析：
 

@@ -1,6 +1,6 @@
-# 第三阶段验收记录
+# PostgreSQL 测试记录
 
-日期：2026-11-30（Asia/Shanghai）。分支：`feat/postgres-storage`，从本地 main 的 `cfc7262` 创建。启动时 GitHub fetch 遇到连接重置/超时，使用上一轮已经推送并核对一致的 main；本次没有推送，也不修改 main。
+日期：2026-11-30（Asia/Shanghai）。对应提交：`5ebeab2`，基于 `cfc7262`。以下为该版本在本地环境的测试结果。
 
 最终 app/eval 源码 SHA256：`abb185dbbf5626f4cf5a2832febc21796a487cb434620164dc70e2670900de48`。Docker 安装镜像与本地源码的摘要一致。报告生成于提交前，Git 字段为父提交；镜像内没有 Git 元数据，该字段为空。
 
@@ -20,6 +20,6 @@
 
 实际应用角色的超级用户、建库、建角色、复制与绕过 RLS 属性均为 false。网站仍位于 `http://127.0.0.1:8081`，`/health/ready` 返回 postgresql；API、Worker、PostgreSQL、RabbitMQ、前端健康。为本地 `.env` 生成了独立管理员/应用密码，并保留修改前备份；原模型、地图、搜索配置未改写。这些凭证和备份不纳入 Git。
 
-最终镜像评测报告保存在忽略的 `eval/reports/postgres-image-{dev,test,security}`。测试仅存在既有 TestClient 依赖弃用提示；此次没有使用真实模型或地图 API 评测推荐质量。CI 配置已加入真实 PostgreSQL/RabbitMQ 服务、迁移测试及评测 artifact，尚未推送，因此不宣称远程 CI 已通过。
+镜像评测报告保存在忽略的 `eval/reports/postgres-image-{dev,test,security}`。测试出现既有 TestClient 依赖弃用提示。本记录未使用真实模型或地图 API 评测推荐质量。CI 配置包含 PostgreSQL/RabbitMQ、迁移测试和评测报告，远程运行结果见 GitHub Actions。
 
-本阶段验证数据库并发正确性与恢复能力，不构成生产吞吐量、故障容灾等级或费用承诺。接单仍有短串行决策点；模型执行预算仍是单次任务进程内计数。跨实例供应商限流、成本账本及完整容量压测属于后续阶段。
+该版本验证数据库并发正确性与数据恢复，接单保留短串行决策点，模型预算仍在单次任务进程内计数。后续共享模型额度与成本账本见 [运行时说明](../docs/AGENT_RUNTIME.md)。生产吞吐量和容灾能力需另行测试。

@@ -23,6 +23,11 @@ dependencies = [
 [project.optional-dependencies]
 dev = ["pytest==8.4.1", "ruff==0.17.6"]
 
+[project.urls]
+Repository = "https://github.com/s-1jiang/gomate_agent"
+Issues = "https://github.com/s-1jiang/gomate_agent/issues"
+Documentation = "https://github.com/s-1jiang/gomate_agent/blob/main/docs/README.md"
+
 [tool.setuptools.packages.find]
 include = ["app*"]
 

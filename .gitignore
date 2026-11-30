@@ -24,3 +24,7 @@ frontend/coverage/
 frontend/.vite/
 *.tsbuildinfo
 npm-debug.log*
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,6 +1,6 @@
-# 第三阶段：PostgreSQL 与跨实例事务
+# PostgreSQL 与跨实例事务
 
-`DATABASE_URL` 非空时 API 和 Worker 使用 PostgreSQL；为空时继续使用 `DATABASE_PATH` 的 SQLite。HTTP 接口、用户隔离、消息幂等和推荐逻辑保持一致。本阶段没有设置推荐数量规则。
+`DATABASE_URL` 非空时 API 和 Worker 使用 PostgreSQL；为空时继续使用 `DATABASE_PATH` 的 SQLite。两种数据库沿用相同的 HTTP 接口、用户隔离和消息幂等逻辑。
 
 ## 连接与部署
 
@@ -36,7 +36,7 @@ docker compose up -d --build --wait
 - 每个 API / Worker 进程独立持有有界同步连接池，默认最大 8 条连接、最多 16 个等待者。获取连接最多等待配置秒数，并受调用方更短 timeout 限制；队列满立即拒绝。容量规划需计算所有实例的池大小之和，并为运维连接预留空间。
 - 每次 Repository 调用在短事务中完成；模型和地图请求不占用数据库事务。异常会回滚后归还连接，进程关闭时释放池。读事务设为只读，锁等待和单条 SQL 时间由事务局部设置限制，归还后不残留到下一个请求。这些设置不等同于整个业务任务的总时限。
 - 池拥塞、数据库断连和锁等待异常返回不包含驱动详情的 503/Retry-After；不自动重放已消费模型额度的任务。其他驱动错误的 HTTP 响应不包含 SQL 或数据值。
-- PostgreSQL 使用专用的 `app/db/postgres_migrations/0001—0006`，事务级迁移锁防止多实例同时执行 DDL；版本与内容摘要一起保存。已应用文件内容变化会拒绝启动，后续升级应追加迁移。epoch 时间使用 DOUBLE PRECISION，避免 REAL 的单精度损坏截止时间。
+- PostgreSQL 迁移位于 `app/db/postgres_migrations/`，当前版本为 `0007`。事务级迁移锁防止多实例同时执行 DDL，版本与内容摘要一起保存。已应用文件内容变化会拒绝启动，升级应追加迁移。epoch 时间使用 DOUBLE PRECISION，保留截止时间精度。
 - Repository 使用应用内固定 SQL 和驱动绑定参数。适配层只转换内部 qmark 占位符、保留引号/注释中的问号，并适配行访问方式；不会接收用户 SQL，也不会将值拼接进语句。
 
 ## 并发保护
@@ -50,11 +50,11 @@ docker compose up -d --build --wait
 | 私有知识 | 按用户保护导入上限和删除/结果提交竞争，保留归属复合外键与提交前来源再授权 |
 | 过期配额 | Worker 每次维护最多清理两类各 1000 行，跳过其他事务锁住的行 |
 
-准入锁只覆盖短接单事务，不跨模型执行持有；它仍是接单决策的串行点，不应据此宣称无限扩展。Outbox 与消费去重减少重复执行，但数据库与 RabbitMQ 不组成“恰好一次”分布式事务。供应商限速、持久化费用账本和中途工作流恢复仍属于后续阶段。
+准入锁只覆盖短接单事务，接单决策仍有串行开销。Outbox 与消费去重提供至少一次投递下的幂等处理；数据库与 RabbitMQ 之间没有分布式事务。共享模型额度、用量账本和检查点恢复见 [运行时说明](AGENT_RUNTIME.md)。
 
 ## 旧数据迁移
 
-迁移工具只接受版本 0001—0006 齐全、完整性/外键检查通过且没有 queued/running 任务的 SQLite 快照。它只向空目标导入，不提供覆盖参数。
+迁移工具支持迁移记录完整的 `0006` 或 `0007` SQLite 快照。快照必须通过完整性和外键检查，且没有 queued/running 任务；目标库必须为空。
 
 1. 构建新镜像，暂停前端入口，等未完成任务归零，再停止 API / Worker；保留所有数据卷。
 2. 用 SQLite backup API 生成最终一致性快照。不要在运行时只复制 `.db` 主文件而忽略 WAL。以下示例在服务停止后运行，备份名应按实际时间调整，已存在时会拒绝覆盖：
@@ -83,7 +83,7 @@ docker compose up -d --no-deps --wait backend worker
 docker compose up -d --no-deps --force-recreate --wait frontend
 ```
 
-不带选项只检查源快照，不连接目标库。`--apply` 按依赖顺序导入 12 张业务表，包括用户 ID、密码哈希、登录 Token 摘要、来源 JSON、租约、Outbox、观测和额度。一次事务提交前逐表比对有序内容 SHA256，不仅比较行数；失败会回滚全部导入数据。相同快照重复导入会先验证原结果；其他非空目标直接拒绝。报告只包含计数和摘要，不输出原文、密码哈希或 Token。
+不带选项只检查源快照，不连接目标库。`--apply` 按依赖顺序导入快照中的表：`0006` 包含 12 张业务表，`0007` 另含 5 张运行时表。用户、登录凭证摘要、消息、来源、租约、Outbox、观测和额度随快照保留。一次事务提交前逐表比对有序内容 SHA256，不仅比较行数；失败会回滚全部导入数据。相同快照重复导入会先验证原结果；其他非空目标直接拒绝。报告只包含计数和摘要，不输出原文、密码哈希或 Token。
 
 `--verify` 用于恢复写入前验收；有新消息、登录、配额清理等合法写入后，目标已经与旧快照不同，不能再要求旧摘要完全相等。旧 SQLite 保留为切换时点备份；切换后不要让两个库同时接收业务写入。已经产生 PostgreSQL 新数据时，不能直接切回旧 SQLite 而假定新消息会同步回来。
 
@@ -111,8 +111,8 @@ python -m eval.security_runner --mode mock --database postgresql --output-dir ev
 
 测试和评测每次创建随机隔离 schema，并在结束后删除自己创建的 schema，不使用应用的 `DATABASE_URL`。未显式设置 PostgreSQL 测试 URL 时，对应用例跳过；模拟模式只检查程序契约，不证明模型推荐质量或生产吞吐量。功能数据集保持 gomate-public-v1.1，未修改冻结测试文件。
 
-`python -m scripts.smoke_queue_postgres` 还需要独立测试 RabbitMQ 配置，覆盖独立 Worker、API 重启、重复投递与结果恢复；不要对业务 broker 运行。CI 新增真实 PostgreSQL / RabbitMQ 服务和独立报告 artifact；远程运行结果以实际 GitHub Actions 为准。
+`python -m scripts.smoke_queue_postgres` 还需要独立测试 RabbitMQ 配置，覆盖独立 Worker、API 重启、重复投递与结果恢复；不要对业务 broker 运行。CI 使用 PostgreSQL / RabbitMQ 服务执行相应用例，并上传评测报告。
 
-本次验收见 [第三阶段验收记录](../eval/POSTGRES_BASELINE.md)。实现依据：[Psycopg 连接池](https://www.psycopg.org/psycopg3/docs/advanced/pool.html)、[PostgreSQL 事务锁](https://www.postgresql.org/docs/17/explicit-locking.html)、[SKIP LOCKED](https://www.postgresql.org/docs/17/sql-select.html)。
+历史测试结果见 [PostgreSQL 测试记录](../eval/POSTGRES_BASELINE.md)。实现依据：[Psycopg 连接池](https://www.psycopg.org/psycopg3/docs/advanced/pool.html)、[PostgreSQL 事务锁](https://www.postgresql.org/docs/17/explicit-locking.html)、[SKIP LOCKED](https://www.postgresql.org/docs/17/sql-select.html)。
 
-后续执行架构增强新增 `0007_agent_runtime.sql`，保存节点检查点、模型用量、共享额度、对账审计和熔断状态；旧迁移文件保持不变。SQLite 导入支持原 `0006` 快照与包含运行时表的 `0007` 快照，目标仍须为空库，旧快照只核对其已有列。升级、金额单位及恢复边界见 [执行架构说明](AGENT_RUNTIME.md)。
+`0007_agent_runtime.sql` 保存节点检查点、模型用量、共享额度、对账审计和熔断状态。升级流程、金额单位及恢复语义见 [执行架构说明](AGENT_RUNTIME.md)。

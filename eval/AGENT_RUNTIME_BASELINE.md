@@ -33,7 +33,7 @@ python -m eval.runner --mode mock --database postgresql --split test --output-di
 python -m eval.security_runner --mode mock --database postgresql --output-dir eval/reports/runtime-security
 ```
 
-设置 `GOMATE_TEST_POSTGRES_URL` 和 `GOMATE_EVAL_POSTGRES_URL` 指向测试 PostgreSQL；测试创建随机 schema 并清理。Worker 测试还需要测试 broker 的 `RABBITMQ_HOST/USER/PASSWORD`。CI 已加入同样的故障脚本，尚未运行本分支的远程 CI。
+设置 `GOMATE_TEST_POSTGRES_URL` 和 `GOMATE_EVAL_POSTGRES_URL` 指向测试 PostgreSQL；测试创建随机 schema 并清理。Worker 测试还需要测试 broker 的 `RABBITMQ_HOST/USER/PASSWORD`。CI 已包含同样的故障脚本，运行结果见 GitHub Actions。
 
 原始 JSON/Markdown 报告保存在忽略的 `eval/reports/runtime-*`，记录数据和实际源码 SHA256；镜像内通常没有 Git 元数据，因此用源码摘要对应执行内容。模拟评测提高批量调用的分钟限额并关闭模拟供应商熔断，以免故障 fixture 影响后续用例；真实准入、并发、熔断与账本由独立测试验证。
 
