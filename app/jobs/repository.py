@@ -2,15 +2,16 @@ import time
 from uuid import uuid4
 
 from app.core.identity import AuthContext
-from app.db.postgres import Connection, for_update
+from app.db.postgres import Connection, for_update, lock_resource
 from app.db.repositories import now_iso
 
 
 class QueueRepository:
     """Durable outbox and worker liveness. No prompt or credential enters the broker."""
 
-    def __init__(self, database):
+    def __init__(self, database, settings=None):
         self.database = database
+        self.settings = settings
 
     def claim_publication(self):
         now, token = time.time(), str(uuid4())
@@ -72,6 +73,7 @@ class QueueRepository:
     def maintain(self, stale_seconds):
         now = time.time()
         with self.database.connect(write=True) as connection:
+            lock_resource(connection, "gomate-run-admission")
             connection.execute(
                 "UPDATE runs SET status = 'timed_out', error_code = 'RUN_TIMEOUT', "
                 "error_message = '任务已超时，请重新发送消息', updated_at = ? "
@@ -91,6 +93,9 @@ class QueueRepository:
                 "(SELECT 1 FROM runs r WHERE r.id = session_leases.run_id "
                 "AND r.status NOT IN ('queued', 'running', 'waiting_user'))"
             )
+            from app.runtime.recovery import recover_interrupted
+
+            recover_interrupted(connection, self.settings)
             if isinstance(connection, Connection):
                 for table in ("admission_limits", "login_limits"):
                     connection.execute(

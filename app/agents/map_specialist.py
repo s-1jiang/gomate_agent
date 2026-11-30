@@ -6,6 +6,7 @@ from pydantic import ValidationError
 
 from app.core.errors import AppError
 from app.integrations.contracts import ChatMessage, LanguageModel
+from app.runtime.context import Node, node_context
 from app.schemas.maps import Assignment, SearchArguments
 from app.security.prompting import data_message, protect_messages
 from app.tools.context import ToolContext
@@ -45,7 +46,27 @@ def structured_reply(raw: str, schema):
         raise AppError("INVALID_AGENT_OUTPUT", "Agent 返回的任务数据格式不合法", 502) from exc
 
 
-async def structured_complete(model, prompt, budget, schema):
+async def structured_complete(model, prompt, budget, schema, *, agent=None):
+    stages = {
+        "SupervisorDecision": "routing",
+        "SearchArguments": "search_arguments",
+        "SupervisorReview": "candidate_review",
+        "ItineraryDraft": "itinerary_draft",
+        "PlanReview": "itinerary_review",
+        "AreaSelection": "area_selection",
+    }
+    node = Node(
+        agent or ("itinerary" if schema.__name__ == "ItineraryDraft" else "supervisor"),
+        stages.get(schema.__name__, "structured"),
+    )
+    token = node_context.set(node)
+    try:
+        return await _structured_complete(model, prompt, budget, schema)
+    finally:
+        node_context.reset(token)
+
+
+async def _structured_complete(model, prompt, budget, schema):
     messages = list(prompt)
     for attempt in range(2):
         raw = None
@@ -120,7 +141,24 @@ class MapSpecialist:
                     "assignment": task.assignment.model_dump(),
                     "city": task.city,
                     "revision_feedback": task.feedback,
-                    "previous_result": task.previous_result,
+                    "previous_result": (
+                        {
+                            **{
+                                key: value
+                                for key, value in task.previous_result.items()
+                                if key != "places"
+                            },
+                            "places": [
+                                {
+                                    key: place.get(key)
+                                    for key in ("poi_id", "name", "address", "category", "district")
+                                }
+                                for place in task.previous_result.get("places", [])
+                            ],
+                        }
+                        if task.previous_result
+                        else None
+                    ),
                     "recommendation_request": task.recommendation_request,
                 },
             ),
@@ -128,7 +166,9 @@ class MapSpecialist:
         args = (
             SearchArguments(keyword=task.assignment.keyword, city=task.city, limit=25)
             if task.fixed_keyword
-            else await structured_complete(self.model, prompt, budget, SearchArguments)
+            else await structured_complete(
+                self.model, prompt, budget, SearchArguments, agent=task.assignment.agent
+            )
         )
         if args.city != task.city:
             raise AppError("AGENT_SCOPE_CHANGED", "子 Agent 不能修改任务城市", 502)

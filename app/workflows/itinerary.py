@@ -9,6 +9,7 @@ from app.integrations.contracts import ChatMessage
 from app.planning.places import match_origin
 from app.planning.routes import ItineraryRoutes, RouteConflict
 from app.planning.schedule import ScheduleConflict, build_schedule
+from app.runtime.progress import ProgressGuard, ResearchRequired
 from app.schemas.itinerary import Itinerary, PlanReview
 from app.schemas.maps import SearchArguments, WorkflowEvent
 from app.security.prompting import data_message
@@ -28,6 +29,9 @@ PLAN_REVIEW = """你是 Supervisor，审查完整游玩行程，而不是再给�
 只输出 JSON：{"task_version":当前版本,"decision":"approve","answer":"简短评语","feedback":""}。
 不合适则 decision=revise，feedback 写清让行程 Agent 改哪里。
 条件无法确定则 clarify，answer 向用户追问。
+如果现有候选地点整体不适合需求，需要补充其他地点，则 decision=research。
+feedback 明确新的搜索要求。
+research 不得放宽用户硬约束，不能因未核实营业信息而要求重复搜索。
 向用户追问时只问需要补充的出行条件，不暴露内部编号、分工、校验过程或开发配置。
 不能创建新时间窗口、放宽硬约束或直接返回修改后的行程，不输出推理过程。
 """
@@ -112,6 +116,7 @@ class ItineraryWorkflow:
                 for source in group:
                     sources.append(source.model_copy(update={"label": f"W{len(sources) + 1}"}))
         agent, feedback, previous = ItineraryAgent(self.model), "", None
+        progress = ProgressGuard()
         unavailable_legs, last_conflict = [], None
 
         async def query_route(start, end, mode, departure):
@@ -152,6 +157,8 @@ class ItineraryWorkflow:
                 "unavailable_legs": unavailable_legs,
             }
             draft = await agent.draft(payload, budget)
+            if draft.decision == "research":
+                raise ResearchRequired(draft.feedback)
             previous = draft.model_dump(mode="json")
             await event("validate", "itinerary", "正在查询交通并计算到达、停留和结束时间", version)
             try:
@@ -194,11 +201,17 @@ class ItineraryWorkflow:
             )
             if review.task_version != version:
                 raise AppError("STALE_REVIEW", "行程审查引用了过期版本", 502)
+            if review.decision == "research":
+                raise ResearchRequired(review.feedback or review.answer)
             if review.decision == "clarify":
                 result.status, result.places = "needs_clarification", []
                 await event("clarify", "supervisor", review.answer or review.feedback)
                 return review.answer or review.feedback, result
             if review.decision == "revise":
+                if not progress.changed({"draft": previous, "feedback": review.feedback}):
+                    raise AppError(
+                        "NO_PROGRESS", "这轮暂时没有形成更合适的行程，请调整范围后重试", 422
+                    )
                 feedback = review.feedback or review.answer
                 await event("revise", "supervisor", f"退回行程 Agent：{feedback}", version)
                 continue

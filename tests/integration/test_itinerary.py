@@ -1,3 +1,4 @@
+import asyncio
 import json
 from dataclasses import dataclass, field
 
@@ -29,6 +30,8 @@ class Scenario:
     route_auth_failure: bool = False
     route_transient_failure: bool = False
     web_failure: bool = False
+    research_first: bool = False
+    research_from_planner: bool = False
     calls: list = field(default_factory=list)
     drafts: list = field(default_factory=list)
     reviews: list = field(default_factory=list)
@@ -81,7 +84,10 @@ def itinerary_scenario(client, settings):
                 },
             }
         elif "只负责自己的任务" in system:
-            answer = {"keyword": "公园", "city": "杭州市", "limit": 5}
+            revised = (scenario.research_first or scenario.research_from_planner) and json.loads(
+                data
+            ).get("revision_feedback")
+            answer = {"keyword": "博物馆" if revised else "公园", "city": "杭州市", "limit": 5}
         elif "你是行程策划 Agent" in system:
             payload = json.loads(data)
             scenario.drafts.append(payload)
@@ -89,7 +95,12 @@ def itinerary_scenario(client, settings):
             long = scenario.always_conflict or (first and scenario.long_first)
             sources = payload["web_sources"]
             stops = []
-            for index, name in enumerate(("A", "B")):
+            choices = (
+                [item["poi_id"] for item in payload["places"]]
+                if scenario.research_first or scenario.research_from_planner
+                else ("A", "B")
+            )
+            for index, name in enumerate(choices):
                 if name == "B" and scenario.route_replan and payload["unavailable_legs"]:
                     continue
                 ids = [source["label"] for source in sources if source["poi_id"] == name]
@@ -109,6 +120,12 @@ def itinerary_scenario(client, settings):
                 "summary": "两站慢游，含返程；费用未核验。",
                 "days": [{"window_index": 0, "stops": stops}],
             }
+            if scenario.research_from_planner and first:
+                answer.update(
+                    decision="research",
+                    feedback="补充博物馆和附近步道，保留出行时间和返程",
+                    days=[],
+                )
         elif "审查完整游玩行程" in system:
             payload = json.loads(data)
             scenario.reviews.append(payload)
@@ -119,6 +136,10 @@ def itinerary_scenario(client, settings):
                 "feedback": "请保留第一站并增加休息安排" if revise else "",
                 "answer": "行程已审查",
             }
+            if scenario.research_first and len(scenario.reviews) == 1:
+                answer.update(
+                    decision="research", feedback="补充博物馆和附近步道，保留原出行时间和返程要求"
+                )
         else:
             payload = json.loads(data)
             answer = {
@@ -136,6 +157,8 @@ def itinerary_scenario(client, settings):
                     rows.append(poi("O2", "杭州东站北广场", 120.11))
                 if scenario.ambiguous_origin:
                     rows = [poi("O", "东站北广场"), poi("O2", "东站南广场")]
+            elif request.url.params["keywords"] == "博物馆":
+                rows = [poi("C", "城市博物馆"), poi("D", "滨河步道", 120.2)]
             else:
                 rows = [poi("A", "湖畔公园"), poi("B", "文化公园", 120.2)]
             return httpx.Response(200, json={"status": "1", "pois": rows})
@@ -274,6 +297,20 @@ def test_full_itinerary_uses_route_time_and_persists_replay_without_extra_calls(
     assert client.post(path, headers=headers, json=body).json()["id"] == run["id"]
     assert len(scenario.calls) == 5 and len(scenario.routes) == 3
     assert client.get(path, headers=login("other")).status_code == 404
+
+
+def test_supervisor_can_return_from_itinerary_review_to_candidate_search(
+    client, login, itinerary_scenario
+):
+    scenario = itinerary_scenario
+    scenario.research_first = True
+    run, messages, _, _ = execute(client, login())
+    assert run["status"] == "succeeded", run
+    result = messages[-1]["map_result"]
+    assert {place["poi_id"] for place in result["places"]} == {"C", "D"}
+    assert len(scenario.drafts) == 2 and len(scenario.reviews) == 2
+    assert scenario.drafts[0]["request"] == scenario.drafts[1]["request"]
+    assert any(event["summary"] == "返回候选搜索阶段补充地点" for event in run["workflow_events"])
 
 
 def test_time_conflict_returns_to_planner_without_repeating_research(
@@ -479,3 +516,56 @@ def test_itinerary_keeps_original_run_budget(client, login, settings, itinerary_
     run, messages, _, _ = execute(client, login())
     assert run["error_code"] == "BUDGET_EXCEEDED"
     assert run["llm_calls"] == 3 and len(messages) == 1
+
+
+def test_planner_can_request_more_candidates_without_relaxing_constraints(
+    client, login, itinerary_scenario
+):
+    itinerary_scenario.research_from_planner = True
+    run, messages, _, _ = execute(client, login())
+    assert run["status"] == "succeeded", run
+    assert {place["poi_id"] for place in messages[-1]["map_result"]["places"]} == {"C", "D"}
+    assert itinerary_scenario.drafts[0]["request"] == itinerary_scenario.drafts[1]["request"]
+    assert len(itinerary_scenario.reviews) == 1
+
+
+def test_full_itinerary_recovers_all_saved_nodes_without_repeating_providers(
+    client, login, settings, itinerary_scenario, monkeypatch
+):
+    from app.core.identity import AuthContext
+    from app.db.repositories import RunRepository
+    from app.jobs.repository import QueueRepository
+
+    class Crash(BaseException):
+        pass
+
+    headers = login()
+    owner = client.get("/api/v1/me", headers=headers).json()
+    auth = AuthContext(owner["id"], owner["username"])
+    session = client.post("/api/v1/conversations", headers=headers, json={}).json()["id"]
+    database = client.app.state.database
+    run, _ = RunRepository(database, auth).accept(
+        session,
+        "crash-test",
+        "杭州半日游",
+        settings.model_copy(update={"task_execution_mode": "queue"}),
+    )
+    service = client.app.state.chat
+    original = RunRepository.finish
+
+    def crash(*args, **kwargs):
+        raise Crash()
+
+    monkeypatch.setattr(RunRepository, "finish", crash)
+    with pytest.raises(Crash):
+        asyncio.run(service.run(auth, run["id"], worker_id="crashed"))
+    monkeypatch.setattr(RunRepository, "finish", original)
+    counts = (len(itinerary_scenario.calls), len(itinerary_scenario.routes))
+    with database.connect(write=True) as connection:
+        connection.execute("UPDATE run_jobs SET heartbeat_at=1 WHERE run_id=?", (run["id"],))
+    QueueRepository(database, settings).maintain(30)
+    asyncio.run(service.run(auth, run["id"], worker_id="recovered"))
+    finished = RunRepository(database, auth).get(run["id"])
+    assert finished["status"] == "succeeded", finished
+    assert finished["recovery_count"] == 1
+    assert counts == (len(itinerary_scenario.calls), len(itinerary_scenario.routes))

@@ -39,7 +39,7 @@ def test_parallel_migrations_are_atomic_repeatable_and_checked(pg_settings):
     database = Database.from_settings(pg_settings)
     try:
         with database.connect(write=True) as connection:
-            assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 6
+            assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 7
             connection.execute(
                 "UPDATE schema_migrations SET checksum='tampered' WHERE version=?",
                 ("0001_foundation",),

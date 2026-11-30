@@ -188,6 +188,7 @@ class RunRepository:
         settings: Settings,
         *,
         address: str | None = None,
+        request_id: str | None = None,
     ):
         from app.security.admission import AdmissionLimiter, admission_transaction
 
@@ -226,6 +227,9 @@ class RunRepository:
                 raise AppError("RUN_LIMIT_EXCEEDED", "活跃任务数量已达上限", 429)
             AdmissionLimiter.reserve_run(connection, settings, self.auth.user_id, address, now=now)
             message_id, run_id = str(uuid4()), str(uuid4())
+            from app.runtime.context import engine_version
+
+            engine = engine_version(settings) if settings.agent_runtime_enabled else None
             deadline = now + settings.run_timeout_seconds
             connection.execute(
                 "INSERT INTO messages(id, user_id, session_id, role, content, client_message_id, "
@@ -234,8 +238,19 @@ class RunRepository:
             )
             connection.execute(
                 "INSERT INTO runs(id, user_id, session_id, message_id, status, deadline, "
-                "created_at, updated_at) VALUES (?, ?, ?, ?, 'queued', ?, ?, ?)",
-                (run_id, self.auth.user_id, session_id, message_id, deadline, timestamp, timestamp),
+                "created_at, updated_at,trace_id,engine_version) VALUES (?, ?, ?, ?, '"
+                "queued', ?, ?, ?,?,?)",
+                (
+                    run_id,
+                    self.auth.user_id,
+                    session_id,
+                    message_id,
+                    deadline,
+                    timestamp,
+                    timestamp,
+                    request_id or run_id,
+                    engine,
+                ),
             )
             connection.execute(
                 "INSERT INTO session_leases"
@@ -265,8 +280,17 @@ class RunRepository:
 
     def progress(self, run_id: str, fencing_token: int, events: list, counts: dict) -> None:
         with self.database.connect(write=True) as connection:
-            if self._active(connection, run_id, fencing_token) is None:
+            active = self._active(connection, run_id, fencing_token)
+            if active is None:
                 raise AppError("CANCELLED", "任务已取消或过期", 409)
+            counts = {
+                key: max(counts[key], active[column])
+                for key, column in (
+                    ("tool", "tool_calls"),
+                    ("external", "external_requests"),
+                    ("llm", "llm_calls"),
+                )
+            }
             connection.execute(
                 "UPDATE runs SET workflow_json = ?, tool_calls = ?, external_requests = ?, "
                 "llm_calls = ?, updated_at = ? WHERE user_id = ? AND id = ?",
@@ -313,7 +337,8 @@ class RunRepository:
                 )
                 return None
             connection.execute(
-                "UPDATE runs SET status = 'running', updated_at = ?, started_at = ? "
+                "UPDATE runs SET status = 'running', updated_at = ?, started_at = COAL"
+                "ESCE(started_at,?) "
                 "WHERE user_id = ? AND id = ?",
                 (now_iso(), now_iso(), self.auth.user_id, run_id),
             )
@@ -379,6 +404,14 @@ class RunRepository:
             run = self._active(connection, run_id, fencing_token)
             if run is None:
                 return False
+            counts = {
+                key: max(counts[key], run[column])
+                for key, column in (
+                    ("tool", "tool_calls"),
+                    ("external", "external_requests"),
+                    ("llm", "llm_calls"),
+                )
+            }
             checked = visible_sources(connection, self.auth, run["session_id"], sources)
             if any(not source["available"] for source in checked):
                 raise AppError("KNOWLEDGE_CHANGED", "检索资料已删除，请重新发送问题", 409)
@@ -422,6 +455,24 @@ class RunRepository:
         if error.code == "SERVICE_RESTARTED":
             status = "interrupted"
         with self.database.connect(write=True) as connection:
+            current = connection.execute(
+                for_update(connection, "SELECT * FROM runs WHERE id=? AND user_id=?"),
+                (run_id, self.auth.user_id),
+            ).fetchone()
+            lease = connection.execute(
+                "SELECT fencing_token FROM session_leases WHERE run_id=? AND user_id=?",
+                (run_id, self.auth.user_id),
+            ).fetchone()
+            if not current or not lease or lease["fencing_token"] != fencing_token:
+                return
+            counts = {
+                key: max(counts[key], current[column])
+                for key, column in (
+                    ("tool", "tool_calls"),
+                    ("external", "external_requests"),
+                    ("llm", "llm_calls"),
+                )
+            }
             connection.execute(
                 "UPDATE runs SET status = ?, error_code = ?, error_message = ?, updated_at = ? "
                 "WHERE user_id = ? AND id = ? AND status = 'running' "

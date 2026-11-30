@@ -4,6 +4,8 @@
 
 已确定模型供应商为 **DeepSeek API**；国内地图方案建议采用 **高德 Web 服务 + JS API 2.0**。地图接入设计见 [供应商方案](docs/PROVIDERS.md)。
 
+多 Agent 的检查点恢复、跨 Worker 预算、失败熔断、阶段重规划与用量对账见 [执行架构说明](docs/AGENT_RUNTIME.md)。
+
 ## Docker 一键打开
 
 Docker Desktop 使用 Linux containers，启动后执行：

@@ -29,6 +29,11 @@ TABLES = (
     "run_jobs",
     "provider_observations",
     "admission_limits",
+    "workflow_steps",
+    "model_calls",
+    "model_accounts",
+    "model_reconciliations",
+    "provider_circuits",
 )
 
 
@@ -58,7 +63,12 @@ def batches(cursor):
 
 def metadata(source):
     result = {}
+    available = {
+        row[0] for row in source.execute("SELECT name FROM sqlite_master WHERE type='table'")
+    }
     for table in TABLES:
+        if table not in available and table not in TABLES[:12]:
+            continue
         columns = list(source.execute("PRAGMA table_info(" + identifier(table) + ")"))
         if not columns or not any(row[5] for row in columns):
             raise invalid()
@@ -88,7 +98,7 @@ def snapshot(path):
             raise invalid()
         versions = {row[0] for row in connection.execute("SELECT version FROM schema_migrations")}
         expected = {item.stem for item in Path(__file__).with_name("migrations").glob("*.sql")}
-        if versions != expected:
+        if versions not in (expected, expected - {"0007_agent_runtime"}):
             raise invalid("IMPORT_SCHEMA_MISMATCH")
         if connection.execute(
             "SELECT 1 FROM runs WHERE status IN ('queued','running') LIMIT 1"
@@ -154,7 +164,7 @@ def transfer(path, database=None, *, mode="check"):
                         (table,),
                     )
                 ]
-                if columns != target_columns:
+                if columns != [name for name in target_columns if name in columns]:
                     raise invalid("IMPORT_SCHEMA_MISMATCH")
                 insert = (
                     "INSERT INTO " + identifier(table) + "(" + ",".join(map(identifier, columns))

@@ -18,6 +18,7 @@ class RunBudget:
         default_factory=lambda: {"tool": 0, "external": 0, "llm": 0}
     )
     max_prompt_chars: int = 120000
+    durable_reserve: object = field(default=None, repr=False)
     _lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
     _cancelled: bool = field(default=False, init=False, repr=False)
 
@@ -59,7 +60,12 @@ class RunBudget:
             self.remaining()
             if self.counts[kind] >= self.limits[kind]:
                 raise AppError("BUDGET_EXCEEDED", f"{kind} 调用次数已达上限", 429)
-            self.counts[kind] += 1
+            if self.durable_reserve is not None:
+                self.counts.update(
+                    await asyncio.to_thread(self.durable_reserve, kind, self.limits[kind])
+                )
+            else:
+                self.counts[kind] += 1
 
     async def cancel(self) -> None:
         async with self._lock:

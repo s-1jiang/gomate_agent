@@ -21,6 +21,7 @@ from app.jobs.dispatcher import QueueDispatcher
 from app.observability.errors import classify_error
 from app.observability.http import request_context
 from app.observability.router import router as observation_router
+from app.runtime.router import router as execution_router
 from app.security.client_address import ClientAddressResolver
 from app.services.auth import AuthService
 from app.services.chat import ChatService
@@ -133,6 +134,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(router)
     application.include_router(maps_router)
     application.include_router(observation_router)
+    application.include_router(execution_router)
     return application
 
 
