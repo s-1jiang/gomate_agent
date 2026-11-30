@@ -97,11 +97,14 @@ def run_cases(cases, *, mode, settings=None, backend="sqlite"):
                 "database_path": Path(directory) / "evaluation.db",
                 "task_execution_mode": "inline",
                 "run_requests_per_user": 10000,
+                "model_requests_per_minute": 10000,
+                "model_tokens_per_minute": 10000000,
                 "run_requests_per_ip": 20000,
                 "knowledge_requests_per_user": 1000,
             }
         )
         if mode == "mock":
+            config.model_circuit_enabled = False
             config.deepseek_api_key = config.amap_web_service_key = "evaluation-fake-key"
             config.tavily_api_key = ""
             config.amap_min_interval_seconds = 0

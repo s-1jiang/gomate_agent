@@ -114,3 +114,5 @@ python -m eval.security_runner --mode mock --database postgresql --output-dir ev
 `python -m scripts.smoke_queue_postgres` 还需要独立测试 RabbitMQ 配置，覆盖独立 Worker、API 重启、重复投递与结果恢复；不要对业务 broker 运行。CI 新增真实 PostgreSQL / RabbitMQ 服务和独立报告 artifact；远程运行结果以实际 GitHub Actions 为准。
 
 本次验收见 [第三阶段验收记录](../eval/POSTGRES_BASELINE.md)。实现依据：[Psycopg 连接池](https://www.psycopg.org/psycopg3/docs/advanced/pool.html)、[PostgreSQL 事务锁](https://www.postgresql.org/docs/17/explicit-locking.html)、[SKIP LOCKED](https://www.postgresql.org/docs/17/sql-select.html)。
+
+后续执行架构增强新增 `0007_agent_runtime.sql`，保存节点检查点、模型用量、共享额度、对账审计和熔断状态；旧迁移文件保持不变。SQLite 导入支持原 `0006` 快照与包含运行时表的 `0007` 快照，目标仍须为空库，旧快照只核对其已有列。升级、金额单位及恢复边界见 [执行架构说明](AGENT_RUNTIME.md)。

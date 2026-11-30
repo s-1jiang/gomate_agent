@@ -1,7 +1,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -74,6 +74,27 @@ class Settings(BaseSettings):
     amap_min_interval_seconds: float = Field(default=1.1, ge=0, le=5)
     transit_walk_fallback_meters: int = Field(default=2000, ge=0, le=5000)
     max_review_rounds: int = Field(default=2, ge=0, le=2)
+    agent_runtime_enabled: bool = True
+    agent_engine_version: str = Field(default="v1", pattern=r"^[a-zA-Z0-9_.-]{1,40}$")
+    agent_max_recoveries: int = Field(default=2, ge=0, le=5)
+    agent_recovery_min_remaining_seconds: int = Field(default=15, ge=1, le=120)
+    agent_max_research_rounds: int = Field(default=1, ge=0, le=2)
+    model_global_concurrency: int = Field(default=4, ge=1, le=64)
+    model_admission_wait_seconds: float = Field(default=5, ge=0, le=15)
+    model_requests_per_minute: int = Field(default=120, ge=1)
+    model_tokens_per_minute: int = Field(default=1000000, ge=1)
+    model_run_token_limit: int = Field(default=150000, ge=1)
+    model_user_daily_token_limit: int = Field(default=2000000, ge=1)
+    model_global_daily_token_limit: int = Field(default=10000000, ge=1)
+    model_user_daily_cost_limit: int = Field(default=0, ge=0)
+    model_global_daily_cost_limit: int = Field(default=0, ge=0)
+    model_input_miss_price: int = Field(default=0, ge=0)
+    model_input_hit_price: int = Field(default=0, ge=0)
+    model_output_price: int = Field(default=0, ge=0)
+    model_price_version: str = Field(default="unpriced", pattern=r"^[a-zA-Z0-9_.-]{1,60}$")
+    model_circuit_enabled: bool = True
+    model_circuit_failure_threshold: int = Field(default=3, ge=1, le=20)
+    model_circuit_cooldown_seconds: int = Field(default=10, ge=1, le=300)
     tavily_api_key: SecretStr = SecretStr("")
     web_search_timeout_seconds: float = Field(default=12, gt=0, le=30)
 
@@ -122,3 +143,16 @@ class Settings(BaseSettings):
         if len(networks) > 8 or any(network.prefixlen == 0 for network in networks):
             raise ValueError("Use explicit trusted proxy networks, not a wildcard")
         return ",".join(map(str, networks))
+
+    @model_validator(mode="after")
+    def cost_policy(self):
+        if self.model_user_daily_cost_limit or self.model_global_daily_cost_limit:
+            if (
+                not self.model_input_miss_price
+                or not self.model_output_price
+                or self.model_price_version == "unpriced"
+            ):
+                raise ValueError("A money budget requires explicit prices and a price version")
+        if self.model_input_hit_price > self.model_input_miss_price:
+            raise ValueError("Cache input price must not exceed reserved input price")
+        return self

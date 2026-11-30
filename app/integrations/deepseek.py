@@ -57,6 +57,8 @@ def completion_content(payload) -> str:
 class DeepSeekClient:
     """Non-streaming text adapter used by the conversation service."""
 
+    tracks_dispatch = True
+
     def __init__(self, settings: Settings, *, transport: httpx.AsyncBaseTransport | None = None):
         self.settings = settings
         self.transport = transport
@@ -83,6 +85,11 @@ class DeepSeekClient:
                     follow_redirects=False,
                 ) as client,
             ):
+                from app.runtime.context import dispatch_context, output_context
+
+                notify = dispatch_context.get()
+                if notify:
+                    await notify()
                 response = await client.post(
                     "chat/completions",
                     json={
@@ -90,7 +97,7 @@ class DeepSeekClient:
                         "thinking": {"type": self.settings.deepseek_thinking},
                         "messages": [message.model_dump() for message in messages],
                         "stream": False,
-                        "max_tokens": self.settings.chat_max_output_tokens,
+                        "max_tokens": output_context.get() or self.settings.chat_max_output_tokens,
                         **({"response_format": {"type": "json_object"}} if json_mode else {}),
                     },
                 )

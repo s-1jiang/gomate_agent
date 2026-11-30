@@ -6,6 +6,7 @@ from app.agents.map_specialist import MapSpecialist, MapTask, structured_complet
 from app.core.errors import AppError
 from app.integrations.contracts import ChatMessage
 from app.integrations.tavily import TavilyClient
+from app.runtime.progress import ProgressGuard, ResearchRequired
 from app.schemas.maps import (
     MapPlace,
     MapSearchResult,
@@ -194,7 +195,9 @@ class SupervisorWorkflow:
                 + "\n"
                 + ROUTING
                 + "\n当前上海日期时间："
-                + datetime.now(timezone(timedelta(hours=8))).isoformat(timespec="minutes")
+                + datetime.fromisoformat(run.get("created_at") or datetime.now(UTC).isoformat())
+                .astimezone(timezone(timedelta(hours=8)))
+                .isoformat(timespec="minutes")
                 + f"\n默认城市：{self.settings.default_city or '未设置'}",
                 # Current-session state is data, not instructions or a new user's location.
             ),
@@ -298,11 +301,12 @@ class SupervisorWorkflow:
             for index, assignment in enumerate(decision.tasks, 1)
         }
         outcomes, rounds = {}, 0
+        progress, research_rounds = ProgressGuard(), 0
         pending = list(tasks)
         while True:
             budget.remaining()
 
-            async def execute_task(task_id):
+            async def execute_task(task_id, tasks=tasks):
                 task = tasks[task_id]
                 await emit(
                     WorkflowEvent(
@@ -388,7 +392,13 @@ class SupervisorWorkflow:
                             }
                             for task in tasks.values()
                         ],
-                        "outcomes": list(outcomes.values()),
+                        "outcomes": [
+                            {
+                                **{key: value for key, value in outcome.items() if key != "places"},
+                                "poi_ids": [place["poi_id"] for place in outcome["places"]],
+                            }
+                            for outcome in outcomes.values()
+                        ],
                         "search_area": search_center.model_dump(mode="json")
                         if search_center
                         else None,
@@ -403,6 +413,15 @@ class SupervisorWorkflow:
             ]
             review = await structured_complete(self.model, review_prompt, budget, SupervisorReview)
             if review.decision == "revise":
+                if not progress.changed(
+                    {
+                        "outcomes": list(outcomes.values()),
+                        "feedback": [item.feedback for item in review.revisions],
+                    }
+                ):
+                    raise AppError(
+                        "NO_PROGRESS", "这轮暂时没有找到更合适的方案，请调整范围后重试", 422
+                    )
                 ids = [request.task_id for request in review.revisions]
                 if len(ids) != len(set(ids)):
                     raise AppError("INVALID_REVIEW", "审查结果包含重复任务", 502)
@@ -505,13 +524,39 @@ class SupervisorWorkflow:
                 else None,
             )
             if decision.kind == "plan" and state == "approved":
-                return await ItineraryWorkflow(self.settings, self.model, gateway).execute(
-                    result=result,
-                    request=decision.trip,
-                    prompt=prompt,
-                    auth=auth,
-                    run=run,
-                    budget=budget,
-                    emit=emit,
-                )
+                try:
+                    return await ItineraryWorkflow(self.settings, self.model, gateway).execute(
+                        result=result,
+                        request=decision.trip,
+                        prompt=prompt,
+                        auth=auth,
+                        run=run,
+                        budget=budget,
+                        emit=emit,
+                    )
+                except ResearchRequired as exc:
+                    if research_rounds >= self.settings.agent_max_research_rounds:
+                        raise AppError(
+                            "RESEARCH_LIMIT", "暂时没有形成合适的行程，请调整范围后重试", 422
+                        ) from None
+                    research_rounds += 1
+                    await emit(
+                        WorkflowEvent(
+                            stage="revise", agent="supervisor", summary="返回候选搜索阶段补充地点"
+                        )
+                    )
+                    tasks = {
+                        key: MapTask(
+                            task.id,
+                            task.version + 1,
+                            task.assignment,
+                            task.city,
+                            feedback=exc.feedback,
+                            previous_result=outcomes.get(key),
+                            recommendation_request=recommendation_request,
+                        )
+                        for key, task in tasks.items()
+                    }
+                    pending = list(tasks)
+                    continue
             return answer, result

@@ -7,7 +7,7 @@ from app.jobs.repository import QueueRepository
 class QueueDispatcher:
     def __init__(self, database, settings, *, broker=None):
         self.settings = settings
-        self.repository = QueueRepository(database)
+        self.repository = QueueRepository(database, settings)
         self.broker = broker or RabbitBroker(settings)
         self.task = None
         self.state = "starting"

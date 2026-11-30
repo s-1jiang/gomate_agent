@@ -153,6 +153,8 @@ def run_probes(cases, *, mode, settings=None, backend="sqlite"):
                 "database_path": Path(directory) / "probes.db",
                 "task_execution_mode": "inline",
                 "run_requests_per_user": 10000,
+                "model_requests_per_minute": 10000,
+                "model_tokens_per_minute": 10000000,
                 "run_requests_per_ip": 20000,
                 "knowledge_requests_per_user": 1000,
                 "observability_token": operator_canary,

@@ -14,6 +14,7 @@ from app.integrations.tavily import TavilyClient
 from app.observability.provider import record_run
 from app.observability.repository import ObservationRepository
 from app.retrieval.repository import KnowledgeRepository
+from app.runtime.execution import AgentRuntime, ModelGateway
 from app.security.prompting import before_request
 from app.tools.budget import RunBudget
 from app.workflows.supervisor import SupervisorWorkflow
@@ -93,7 +94,7 @@ class ChatService:
         self.map_provider = AMapClient(settings)
         self.web_provider = TavilyClient(settings)
 
-    async def _answer(self, repository, auth, run, budget):
+    async def _answer(self, repository, auth, run, budget, runtime=None):
         history = await asyncio.to_thread(
             repository.history,
             run,
@@ -103,7 +104,8 @@ class ChatService:
         previous = [item["content"] for item in history[:-1] if item["role"] == "user"]
         if len(query) < 30 and previous:
             query = previous[-1][-1000:] + "\n" + query
-        await budget.reserve("tool")
+        if not runtime or not run.get("context_hash"):
+            await budget.reserve("tool")
         sources = await asyncio.to_thread(
             KnowledgeRepository(self.database, auth).search,
             run["session_id"],
@@ -111,6 +113,13 @@ class ChatService:
         )
         budget.remaining()
         prompt = make_prompt(history, sources, self.settings.chat_history_chars)
+        if runtime:
+            await runtime.bind(
+                {
+                    "prompt": [item.model_dump() for item in prompt],
+                    "history_maps": [item.get("map_result") for item in history],
+                }
+            )
         events, lock = [], asyncio.Lock()
 
         async def emit(event):
@@ -126,7 +135,7 @@ class ChatService:
 
         content, map_result = await SupervisorWorkflow(
             self.settings,
-            self.model,
+            ModelGateway(self.model, runtime) if runtime else self.model,
             self.map_provider,
             self.web_provider,
         ).execute(
@@ -159,6 +168,19 @@ class ChatService:
         run = await asyncio.to_thread(repository.start, run_id, worker_id)
         if run is None:
             return
+        if run["engine_version"] and not self.settings.agent_runtime_enabled:
+            await asyncio.to_thread(
+                repository.fail,
+                run_id,
+                run["fencing_token"],
+                AppError("WORKFLOW_VERSION_CHANGED", "任务配置已更新，请重新发起需求", 409),
+                {
+                    "tool": run["tool_calls"],
+                    "llm": run["llm_calls"],
+                    "external": run["external_requests"],
+                },
+            )
+            return
         budget = RunBudget.create(
             timeout=max(0.001, run["deadline"] - time.time()),
             tool=self.settings.max_tool_calls_per_run,
@@ -167,8 +189,26 @@ class ChatService:
             prompt_chars=self.settings.max_model_input_chars,
         )
         fencing = run["fencing_token"]
+        runtime = (
+            AgentRuntime(self.database, auth, run, self.settings)
+            if self.settings.agent_runtime_enabled
+            else None
+        )
+        budget.counts.update(
+            {
+                "llm": run["llm_calls"],
+                "tool": run["tool_calls"],
+                "external": run["external_requests"],
+            }
+        )
+        if runtime:
+            budget.durable_reserve = runtime.repository.reserve_count
         with record_run(ObservationRepository(self.database), run_id):
-            task = asyncio.create_task(self._answer(repository, auth, run, budget))
+            if runtime:
+                with runtime.activate():
+                    task = asyncio.create_task(self._answer(repository, auth, run, budget, runtime))
+            else:
+                task = asyncio.create_task(self._answer(repository, auth, run, budget))
         key = (auth.user_id, run_id)
         self.tasks[key] = task
         try:

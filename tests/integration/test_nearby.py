@@ -297,7 +297,7 @@ def test_nearby_supervisor_revises_only_needed_agent_with_same_campus(client, lo
     assert any(event["stage"] == "revise" for event in run["workflow_events"])
     assert [
         row["params"]["location"] for row in nearby.searches if row["path"].endswith("around")
-    ] == ["120.100000,30.200000"] * 3
+    ] == ["120.100000,30.200000"] * 2
 
 
 def test_optional_connection_failure_keeps_reviewed_recommendations(client, login, nearby):

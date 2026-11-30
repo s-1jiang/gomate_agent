@@ -18,7 +18,7 @@ from app.services.chat import ChatService
 class QueueWorker:
     def __init__(self, database, settings, *, service=None, broker=None):
         self.settings = settings
-        self.repository = QueueRepository(database)
+        self.repository = QueueRepository(database, settings)
         self.service = service or ChatService(database, settings, DeepSeekClient(settings))
         self.broker = broker or RabbitBroker(settings)
         self.id = str(uuid4())

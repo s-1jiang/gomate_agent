@@ -68,14 +68,24 @@ class DayDraft(Strict):
 
 
 class ItineraryDraft(Strict):
+    decision: Literal["plan", "research"] = "plan"
+    feedback: str = Field(default="", max_length=1000)
     title: str = Field(min_length=1, max_length=100)
     summary: str = Field(min_length=1, max_length=700)
-    days: list[DayDraft] = Field(min_length=1, max_length=3)
+    days: list[DayDraft] = Field(default_factory=list, max_length=3)
+
+    @model_validator(mode="after")
+    def check_plan(self):
+        if self.decision == "plan" and not self.days:
+            raise ValueError("Plan requires at least one day")
+        if self.decision == "research" and (not self.feedback or self.days):
+            raise ValueError("Research requires feedback and no unapproved plan")
+        return self
 
 
 class PlanReview(Strict):
     task_version: int = Field(ge=1)
-    decision: Literal["approve", "revise", "clarify"]
+    decision: Literal["approve", "revise", "clarify", "research"]
     feedback: str = Field(default="", max_length=1000)
     answer: str = Field(default="", max_length=700)
 

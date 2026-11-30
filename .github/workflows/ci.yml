@@ -85,6 +85,7 @@ jobs:
       - run: python -m pip check
       - run: python -m pytest tests/postgres
       - run: python -m scripts.smoke_queue_postgres
+      - run: python -m scripts.smoke_runtime_recovery
       - run: python -m eval.runner --mode mock --database postgresql --split dev --output-dir eval/reports/postgres-dev
       - run: python -m eval.runner --mode mock --database postgresql --split test --output-dir eval/reports/postgres-test
       - run: python -m eval.security_runner --mode mock --database postgresql --output-dir eval/reports/postgres-security

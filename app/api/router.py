@@ -171,6 +171,7 @@ def send_message(
         body.content,
         request.app.state.settings,
         address=request.app.state.client_addresses.resolve(request),
+        request_id=getattr(request.state, "request_id", None),
     )
     if created and request.app.state.settings.task_execution_mode == "inline":
         background_tasks.add_task(request.app.state.chat.run, user, run["id"])

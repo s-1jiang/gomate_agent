@@ -26,6 +26,11 @@ def record_run(repository, run_id):
 
 
 def record_usage(usage):
+    from app.runtime.context import usage_context
+
+    sink = usage_context.get()
+    if sink is not None and isinstance(usage, dict):
+        sink.update(usage)
     observation = call_context.get()
     if observation is None or not isinstance(usage, dict):
         return
