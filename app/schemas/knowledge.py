@@ -25,6 +25,12 @@ class DocumentCreate(InputModel):
         return self
 
 
+class DocumentPreview(BaseModel):
+    title: str = Field(min_length=1, max_length=200)
+    source_ref: str = Field(min_length=1, max_length=512)
+    content: str = Field(min_length=1, max_length=100_000)
+
+
 class DocumentOut(BaseModel):
     id: str
     title: str

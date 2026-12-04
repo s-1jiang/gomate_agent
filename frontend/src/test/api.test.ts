@@ -1,6 +1,23 @@
 import { expect, it, vi } from "vitest";
 import { ApiClient, ApiError } from "../api";
 
+it("uploads raw Word bytes with encoded filename metadata and normal authentication", async () => {
+  const request = vi.fn().mockResolvedValue(new Response(JSON.stringify({
+    title: "中文.docx", source_ref: "中文.docx", content: "正文",
+  }), { status: 200 }));
+  vi.stubGlobal("fetch", request);
+  const file = new File(["binary"], "中文.docx");
+  await new ApiClient("private-token").parseKnowledgeFile(file);
+  const [url, options] = request.mock.calls[0];
+  expect(url).toBe("/api/v1/knowledge/documents/parse");
+  expect(options.body).toBe(file);
+  const headers = new Headers(options.headers);
+  expect(headers.get("Content-Type")).toBe("application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+  expect(headers.get("X-Document-Filename")).toBe(encodeURIComponent("中文.docx"));
+  expect(headers.get("Authorization")).toBe("Bearer private-token");
+  expect(headers.get("X-GoMate-Request")).toBe("web");
+});
+
 it("sends bearer credentials only in headers and encodes resource IDs", async () => {
   const request = vi
     .fn()

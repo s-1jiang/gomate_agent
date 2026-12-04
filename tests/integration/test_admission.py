@@ -53,7 +53,12 @@ def test_window_reset_and_atomic_multi_rule_reservation(client):
 
 def test_global_run_capacity_is_atomic_under_competing_users(client, settings):
     config = settings.model_copy(
-        update={"task_execution_mode": "queue", "global_max_active_runs": 3}
+        # Check capacity atomicity independently of the short lock timeout tested below.
+        update={
+            "task_execution_mode": "queue",
+            "global_max_active_runs": 3,
+            "admission_db_timeout_seconds": 5,
+        }
     )
     database = client.app.state.database
     identities = [context(database, f"user{index}") for index in range(9)]

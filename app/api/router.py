@@ -1,8 +1,9 @@
 import asyncio
 import json
 from typing import Annotated
+from urllib.parse import unquote
 
-from fastapi import APIRouter, BackgroundTasks, Query, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Header, Query, Request, Response
 
 from app import __version__
 from app.api.dependencies import CurrentUser, DatabaseDep, TokenDep
@@ -30,7 +31,7 @@ from app.schemas.api import (
     TokenOut,
     UserOut,
 )
-from app.schemas.knowledge import DocumentCreate, DocumentOut, KnowledgeSearch
+from app.schemas.knowledge import DocumentCreate, DocumentOut, DocumentPreview, KnowledgeSearch
 from app.security.admission import AdmissionLimiter
 
 router = APIRouter(prefix="/api/v1")
@@ -223,6 +224,39 @@ def create_document(
         "knowledge", user_id=user.user_id
     )
     return KnowledgeRepository(database, user).create(body, settings=request.app.state.settings)
+
+
+@router.post(
+    "/knowledge/documents/parse",
+    response_model=DocumentPreview,
+    tags=["knowledge"],
+    openapi_extra={
+        "requestBody": {
+            "required": True,
+            "content": {
+                "application/vnd.openxmlformats-officedocument.wordprocessingml.document": {
+                    "schema": {"type": "string", "format": "binary"}
+                }
+            },
+        }
+    },
+)
+async def parse_document(
+    request: Request,
+    database: DatabaseDep,
+    user: CurrentUser,
+    filename: Annotated[str, Header(alias="X-Document-Filename", min_length=1, max_length=3072)],
+):
+    await asyncio.to_thread(
+        AdmissionLimiter(database, request.app.state.settings).reserve,
+        "knowledge_parse",
+        user_id=user.user_id,
+    )
+    try:
+        decoded_name = unquote(filename, errors="strict")
+    except UnicodeError:
+        raise AppError("DOCUMENT_FILENAME", "文件名无效，请重命名后上传", 400) from None
+    return await request.app.state.document_import.parse(request, decoded_name)
 
 
 @router.get("/knowledge/documents", response_model=list[DocumentOut], tags=["knowledge"])

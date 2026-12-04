@@ -4,7 +4,11 @@
 
 ## 添加知识
 
-右上角“知识库”支持选择 TXT / Markdown 或粘贴文本，单份不超过 100000 字符，文件不超过 300 KB，每个用户最多 100 份有效资料。当前不支持 PDF / OCR。只解析用户提交的文本，不根据来源名称读取磁盘路径或抓取网页。
+右上角“知识库”支持选择 Word（`.docx`）、TXT / Markdown 或粘贴文本。Word 文件最多 5 MB，文本文件最多 300 KB，提取后的正文最多 100000 字符；每个用户最多 100 份有效资料。PDF 和 OCR 尚未接入。
+
+Word 按正文顺序读取段落、标题文字和表格。表格单元格以制表符分隔，行与段落以换行分隔；自动编号、图片、页眉页脚及批注不导入。旧版 `.doc` 需另存为 `.docx`，加密文件需先移除密码。
+
+选择 Word 后先显示可编辑的正文预览，点击“加入知识库”才保存和创建向量索引任务。原 Word 文件不保存在服务器；引用行号对应确认后的文本，不是 Word 页码。解析不打开外部链接、不执行宏，也不从来源名称读取磁盘文件。
 
 - “仅当前会话”：只能在来源会话中检索；需先创建会话。
 - “我的所有会话”：当前用户的会话可检索，其他用户不可见。
@@ -34,6 +38,7 @@
 | 接口 | 作用 |
 | --- | --- |
 | `POST /api/v1/knowledge/documents` | 添加文本，指定 title、source_ref、content、scope 和 session_id |
+| `POST /api/v1/knowledge/documents/parse` | Word 正文预览；请求体为 DOCX 二进制，`X-Document-Filename` 为 URI 编码的 UTF-8 文件名 |
 | `GET /api/v1/knowledge/documents?session_id=...` | 列出用户资料与指定会话资料；省略会话时只列用户资料 |
 | `POST /api/v1/knowledge/search` | 检索，传 session_id、query、limit（1–5） |
 | `POST /api/v1/knowledge/search/details` | 来源与检索通道、RRF、重排诊断 |
@@ -42,6 +47,8 @@
 | `GET /api/v1/conversations/{id}/messages` | 消息包含 retrieval_status 和 sources，读取时重新校验来源可见性 |
 
 文档当前不可就地更新；修改资料时删除后重新添加，会产生新的文档 ID，版本从 1 开始。所有权和会话可见性在计算 Top-K 前过滤。
+
+Word 预览需要登录，并沿用 Cookie 写入保护。解析和保存各自使用 `KNOWLEDGE_REQUESTS_PER_USER` 的每用户分钟额度；每个 API 进程最多同时处理两个 Word 上传/解析任务，上传时限 60 秒，繁忙时返回带 `Retry-After` 的 503。ZIP 展开总量上限为 20 MB，XML 大小、节点数和嵌套深度另有限制，超过限制时返回 413。
 
 ## 验证和运行
 
