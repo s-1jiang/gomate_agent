@@ -17,7 +17,20 @@ GROUPS = {
         "TOOL_FORBIDDEN",
         "AGENT_SCOPE_CHANGED",
     },
-    ("input", "client"): {"INVALID_ARGUMENT", "NOT_FOUND", "RECONCILIATION_INVALID"},
+    ("input", "client"): {
+        "INVALID_ARGUMENT",
+        "NOT_FOUND",
+        "RECONCILIATION_INVALID",
+        "DOCUMENT_FILENAME",
+        "DOCUMENT_FORMAT",
+        "DOCUMENT_COMPLEXITY",
+        "DOCUMENT_TOO_LARGE",
+        "DOCUMENT_ENCRYPTED",
+        "DOCUMENT_INVALID",
+        "DOCUMENT_TEXT_TOO_LARGE",
+        "DOCUMENT_EMPTY",
+        "DOCUMENT_UPLOAD",
+    },
     ("conflict", "client"): {
         "SESSION_BUSY",
         "USERNAME_TAKEN",
@@ -48,6 +61,7 @@ GROUPS = {
     ("capacity", "application"): {
         "SYSTEM_CAPACITY",
         "AUTH_BUSY",
+        "DOCUMENT_BUSY",
         "ADMISSION_UNAVAILABLE",
         "DATABASE_UNAVAILABLE",
         "MODEL_CAPACITY",
@@ -118,7 +132,7 @@ GROUPS = {
         "RESEARCH_LIMIT",
     },
     ("cancelled", "client"): {"CANCELLED"},
-    ("timeout", "application"): {"RUN_TIMEOUT"},
+    ("timeout", "application"): {"RUN_TIMEOUT", "DOCUMENT_UPLOAD_TIMEOUT"},
     ("interrupted", "application"): {"SERVICE_RESTARTED", "WORKER_LOST"},
     ("internal", "application"): {
         "CHAT_FAILED",

@@ -26,6 +26,7 @@ from app.runtime.router import router as execution_router
 from app.security.client_address import ClientAddressResolver
 from app.services.auth import AuthService
 from app.services.chat import ChatService
+from app.services.document_import import DocumentImportService
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -33,6 +34,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     database = Database.from_settings(config)
     chat = ChatService(database, config, DeepSeekClient(config))
     indexer = KnowledgeIndexer(database, config)
+    document_import = DocumentImportService()
 
     @asynccontextmanager
     async def lifespan(application: FastAPI):
@@ -49,6 +51,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             if hasattr(application.state, "dispatcher"):
                 await application.state.dispatcher.close()
             await indexer.close()
+            await document_import.close()
             await chat.close()
             await asyncio.to_thread(database.close)
 
@@ -63,6 +66,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.state.chat = chat
     application.state.retrieval = chat.retrieval
     application.state.knowledge_indexer = indexer
+    application.state.document_import = document_import
     application.state.auth = AuthService(AuthRepository(database), config)
     application.state.client_addresses = ClientAddressResolver(config)
     application.state.map_style = MapStyleProxy(config)

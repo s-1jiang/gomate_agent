@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import { ApiClient, errorMessage, type KnowledgeDocument } from "../api";
+import { ApiClient, ApiError, errorMessage, type KnowledgeDocument } from "../api";
 import { Dialog } from "./Dialog";
 
 export function KnowledgeDialog({ api, sessionId, onClose, onChanged, onError }: {
@@ -19,6 +19,7 @@ export function KnowledgeDialog({ api, sessionId, onClose, onChanged, onError }:
   const [notice, setNotice] = useState("");
   const [deleting, setDeleting] = useState<string | null>(null);
   const controller = useRef(new AbortController());
+  const fileController = useRef<AbortController | null>(null);
   const indexing = documents.some((item) => item.index_status === "pending" || item.index_status === "running");
   useEffect(() => {
     const abort = new AbortController();
@@ -28,7 +29,7 @@ export function KnowledgeDialog({ api, sessionId, onClose, onChanged, onError }:
     }).catch((error) => {
       if (!abort.signal.aborted) { setNotice(errorMessage(error)); onError(error); }
     }).finally(() => { if (!abort.signal.aborted) setLoading(false); });
-    return () => abort.abort();
+    return () => { abort.abort(); fileController.current?.abort(); };
   }, [api, sessionId, onError]);
   useEffect(() => {
     if (!indexing) return;
@@ -40,6 +41,50 @@ export function KnowledgeDialog({ api, sessionId, onClose, onChanged, onError }:
     }, 3000);
     return () => { abort.abort(); window.clearInterval(timer); };
   }, [api, sessionId, indexing, onError]);
+
+  async function readFile(file: File, input: HTMLInputElement) {
+    const isWord = /\.docx$/i.test(file.name);
+    if (!isWord && !/\.(txt|md|markdown)$/i.test(file.name)) {
+      setNotice(/\.doc$/i.test(file.name)
+        ? "请先将旧版 Word 文件另存为 .docx 后导入。"
+        : "请选择 DOCX、TXT 或 Markdown 文件。");
+      input.value = "";
+      return;
+    }
+    if (file.size > (isWord ? 5_000_000 : 300_000)) {
+      setNotice(isWord ? "Word 文件不能超过 5 MB。" : "文本文件不能超过 300 KB。");
+      input.value = "";
+      return;
+    }
+    fileController.current?.abort();
+    const abort = new AbortController();
+    fileController.current = abort;
+    const signal = AbortSignal.any([controller.current.signal, abort.signal]);
+    setBusy(true);
+    setNotice("");
+    try {
+      const preview = isWord ? await api.parseKnowledgeFile(file, signal) : {
+        title: file.name.slice(0, 200), source_ref: file.name, content: await file.text(),
+      };
+      if (signal.aborted) return;
+      if (preview.content.length > 100_000) {
+        setNotice("资料正文最多 100000 字符。");
+        return;
+      }
+      setTitle(preview.title);
+      setSource(preview.source_ref);
+      setContent(preview.content);
+      if (isWord) setNotice("已读取 Word 正文，请检查后加入知识库。");
+    } catch (error) {
+      if (!signal.aborted) {
+        setNotice(error instanceof ApiError ? errorMessage(error) : "文件读取失败，请重新选择。");
+        if (error instanceof ApiError) onError(error);
+      }
+    } finally {
+      input.value = "";
+      if (!signal.aborted) setBusy(false);
+    }
+  }
 
   async function prepare(id: string) {
     const signal = controller.current.signal;
@@ -90,26 +135,14 @@ export function KnowledgeDialog({ api, sessionId, onClose, onChanged, onError }:
   }
   return (
     <Dialog title="知识库" onClose={onClose} busy={busy} className="knowledge-dialog">
-      <p className="muted">加入 TXT、Markdown 或粘贴文本。聊天时仅检索你的用户知识库及当前会话资料，并显示来源标签。</p>
-      <p className="muted">提问时，会将当前会话上下文和召回片段发送给 DeepSeek 生成回答。</p>
-      <p className="muted">启用语义检索后，资料也会交给已配置的检索服务处理。</p>
       <form className="knowledge-form" onSubmit={add}>
-        <label>选择文本文件
-          <input type="file" accept=".txt,.md,.markdown,text/plain,text/markdown" disabled={busy} onChange={async (event) => {
+        <label>选择文件
+          <input type="file" accept=".docx,.txt,.md,.markdown,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain,text/markdown" disabled={busy} onChange={(event) => {
             const file = event.target.files?.[0];
-            if (!file) return;
-            if (!/\.(txt|md|markdown)$/i.test(file.name) || file.size > 300000) {
-              setNotice("请选择不超过 300 KB 的 TXT 或 Markdown 文件。"); return;
-            }
-            const signal = controller.current.signal;
-            try {
-              const text = await file.text();
-              if (signal.aborted) return;
-              if (text.length > 100000) { setNotice("资料正文最多 100000 字符。"); return; }
-              setTitle(file.name); setSource(file.name); setContent(text);
-            } catch { if (!signal.aborted) setNotice("文件读取失败，请重新选择。"); }
+            if (file) void readFile(file, event.currentTarget);
           }} />
         </label>
+        <p className="muted">Word 文件最多 5 MB，文本文件最多 300 KB。导入正文和表格，图片、页眉页脚及批注不导入。</p>
         <label>资料名称<input required value={title} maxLength={200} onChange={(event) => setTitle(event.target.value)} disabled={busy} /></label>
         <label>来源说明<input value={source} maxLength={512} placeholder="例如：周末笔记.md（用户提供的来源名称）" onChange={(event) => setSource(event.target.value)} disabled={busy} /></label>
         <label>可见范围<select value={scope} onChange={(event) => setScope(event.target.value as "session" | "user")} disabled={busy}>

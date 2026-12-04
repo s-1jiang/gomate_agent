@@ -142,6 +142,11 @@ export interface KnowledgeInput {
   scope: "session" | "user";
   session_id: string | null;
 }
+export interface KnowledgePreview {
+  title: string;
+  source_ref: string;
+  content: string;
+}
 export interface Run {
   id: string;
   session_id: string;
@@ -192,11 +197,12 @@ export class ApiClient {
   private async request<T>(
     path: string,
     options: RequestInit = {},
+    timeoutMs = 15000,
   ): Promise<T> {
     const headers = new Headers(options.headers);
     headers.set("Accept", "application/json");
     headers.set("X-GoMate-Request", "web");
-    if (options.body) headers.set("Content-Type", "application/json");
+    if (options.body && !headers.has("Content-Type")) headers.set("Content-Type", "application/json");
     if (this.token) headers.set("Authorization", `Bearer ${this.token}`);
     let response: Response;
     try {
@@ -206,8 +212,8 @@ export class ApiClient {
         credentials: "same-origin",
         cache: "no-store",
         signal: options.signal
-          ? AbortSignal.any([options.signal, AbortSignal.timeout(15000)])
-          : AbortSignal.timeout(15000),
+          ? AbortSignal.any([options.signal, AbortSignal.timeout(timeoutMs)])
+          : AbortSignal.timeout(timeoutMs),
       });
     } catch (error) {
       if (options.signal?.aborted) throw error;
@@ -306,6 +312,15 @@ export class ApiClient {
     return this.request<KnowledgeDocument>("/knowledge/documents", {
       method: "POST", body: JSON.stringify(body), signal,
     });
+  }
+  parseKnowledgeFile(file: File, signal?: AbortSignal) {
+    return this.request<KnowledgePreview>("/knowledge/documents/parse", {
+      method: "POST", body: file, signal,
+      headers: {
+        "Content-Type": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "X-Document-Filename": encodeURIComponent(file.name),
+      },
+    }, 60000);
   }
   deleteKnowledge(id: string, signal?: AbortSignal) {
     return this.request<void>(`/knowledge/documents/${encodeURIComponent(id)}`, {
