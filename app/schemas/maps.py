@@ -3,7 +3,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from app.schemas.itinerary import Itinerary, RouteObservation, TripRequest
+from app.schemas.itinerary import Itinerary, PlanOutline, RouteObservation, TripRequest
 from app.schemas.planning import Place
 
 Specialist = Literal["places"]
@@ -42,7 +42,7 @@ class NearbyContext(StrictModel):
 
 
 class SupervisorDecision(StrictModel):
-    kind: Literal["answer", "clarify", "search", "plan", "nearby"]
+    kind: Literal["answer", "clarify", "locate", "search", "plan", "nearby"]
     answer: str = Field(default="", max_length=16000)
     city: str = Field(default="", max_length=80)
     tasks: list[Assignment] = Field(default_factory=list, max_length=2)
@@ -58,7 +58,9 @@ class SupervisorDecision(StrictModel):
     def check_decision(self):
         if self.kind in {"search", "plan", "nearby"} and not self.tasks:
             raise ValueError("Search requires a delegated task")
-        if self.kind not in {"search", "plan", "nearby"} and (not self.answer or self.tasks):
+        if self.kind == "locate" and (not self.anchor_name or self.tasks):
+            raise ValueError("Location confirmation requires a name without delegated tasks")
+        if self.kind in {"answer", "clarify"} and (not self.answer or self.tasks):
             raise ValueError("Answers require text and cannot contain tasks")
         if self.kind == "plan" and self.trip is None:
             raise ValueError("Itinerary requires a time window")
@@ -106,6 +108,10 @@ class SupervisorReview(StrictModel):
         return self
 
 
+class CandidateReviewRepair(SupervisorReview):
+    """One correction of references against the same immutable candidate snapshot."""
+
+
 class WorkflowEvent(BaseModel):
     stage: Literal[
         "route",
@@ -146,12 +152,14 @@ class RecommendationGroup(BaseModel):
 
 
 class MapSearchResult(BaseModel):
-    status: Literal["approved", "no_results", "revision_limit", "needs_clarification"]
+    status: Literal["approved", "partial", "no_results", "revision_limit", "needs_clarification"]
     city: str
     places: list[MapPlace] = Field(default_factory=list)
     review_rounds: int = Field(ge=0)
     events: list[WorkflowEvent] = Field(default_factory=list)
     searched_at: datetime
     itinerary: Itinerary | None = None
+    outline: PlanOutline | None = None
+    delivery_reason: str | None = None
     recommendation_groups: list[RecommendationGroup] = Field(default_factory=list)
     recommendation_context: NearbyContext | None = None

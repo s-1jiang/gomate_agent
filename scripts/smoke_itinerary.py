@@ -26,6 +26,7 @@ class ScriptedModel:
             value = {
                 "kind": "plan",
                 "city": "杭州市",
+                "anchor_name": "",
                 "tasks": [
                     {
                         "agent": "places",
@@ -98,6 +99,15 @@ class ScriptedModel:
                 "task_version": data["task_version"],
                 "decision": "revise" if self.reviews == 1 else "approve",
                 "feedback": "保留第一站，明确留出休息" if self.reviews == 1 else "",
+                "blocking_issues": [
+                    {
+                        "kind": "unsupported_claim",
+                        "quote": data["draft"]["summary"],
+                        "message": "保留第一站，明确留出休息",
+                    }
+                ]
+                if self.reviews == 1
+                else [],
             }
         else:
             data = json.loads(messages[-1].content)

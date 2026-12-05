@@ -218,6 +218,17 @@ def test_fabricated_evidence_and_stale_review_cannot_publish(
     assert len(messages) == 1
 
 
+def test_bad_candidate_reference_gets_one_bounded_correction_without_new_search(
+    client, login, map_scenario
+):
+    map_scenario.reviews = ["forged", "approve"]
+    run, messages, _ = perform(client, login())
+    assert run["status"] == "succeeded"
+    assert map_scenario.review_count == 2 and len(map_scenario.map_calls) == 1
+    assert messages[-1]["map_result"]["places"][0]["poi_id"] == "B001"
+    assert "unobserved-poi" not in messages[-1]["content"]
+
+
 def test_specialist_cannot_change_supervisor_city(client, login, map_scenario):
     map_scenario.wrong_city = True
     run, messages, _ = perform(client, login())

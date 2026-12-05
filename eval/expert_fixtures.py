@@ -25,6 +25,8 @@ def knowledge_reply(messages):
 
 
 def expert_reply(system, data):
+    if "只确认搜索范围" in system:
+        return {"scope": "city", "anchor_name": ""}
     if "本轮只修正攻略来源引用" in system:
         return {"corrections": []}
     if "你是 research 攻略研究 Agent" in system:

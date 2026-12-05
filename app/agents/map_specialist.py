@@ -40,6 +40,8 @@ class PlaceQueryAgent:
                     "不要把人数、预算、交通方式、游玩理由拼进地点关键词。"
                     "如果任务指明以已确认地点为中心做周边搜索，keyword 只写类别如餐厅、台球，"
                     "不要再加学校/校区名或‘附近’等限定，中心与半径由程序固定。"
+                    "任务数据 search_area 非 null 时同样必须只写类别或所找店名："
+                    "例如中心已是万达广场，搜公园就写公园，搜晚餐就写餐厅，不能写万达附近餐厅。"
                     "城市必须保持任务城市不变。不得编造地点、坐标、营业或价格，不输出推理过程。"
                 ),
             ),
@@ -70,6 +72,9 @@ class PlaceQueryAgent:
                         else None
                     ),
                     "recommendation_request": task.recommendation_request,
+                    "search_area": self.gateway.search_center.model_dump(mode="json")
+                    if getattr(self.gateway, "search_center", None) is not None
+                    else None,
                 },
             ),
         ]

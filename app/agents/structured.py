@@ -6,7 +6,7 @@ from pydantic import ValidationError
 from app.core.errors import AppError
 from app.integrations.contracts import ChatMessage
 from app.runtime.context import Node, node_context
-from app.security.prompting import protect_messages
+from app.security.prompting import DATA_POLICY, protect_messages
 
 logger = logging.getLogger(__name__)
 
@@ -32,6 +32,16 @@ def structured_reply(raw: str, schema):
     text = raw.strip()
     if text.startswith("```json") and text.endswith("```"):
         text = text[7:-3].strip()
+    # This field is input-only route feedback, with no output semantics or authority.
+    # Do not relax extra-field validation for any other field or schema.
+    if schema.__name__ == "ItineraryDraft":
+        try:
+            value = json.loads(text)
+            if isinstance(value, dict) and "unavailable_legs" in value:
+                value.pop("unavailable_legs")
+                text = json.dumps(value, ensure_ascii=False)
+        except ValueError:
+            pass
     try:
         return schema.model_validate_json(text)
     except ValidationError as exc:
@@ -49,9 +59,12 @@ async def structured_complete(model, prompt, budget, schema, *, agent=None):
         "KnowledgeRoutingDecision": "routing",
         "SearchArguments": "search_arguments",
         "SupervisorReview": "candidate_review",
+        "CandidateReviewRepair": "candidate_review_repair",
         "ItineraryDraft": "itinerary_draft",
         "PlanReview": "itinerary_review",
         "AreaSelection": "area_selection",
+        "AnchorSelection": "anchor_selection",
+        "SearchScope": "scope_routing",
         "ResearchPlan": "research_plan",
         "ResearchAssessment": "research_assessment",
         "ResearchRepair": "research_repair",
@@ -69,6 +82,15 @@ async def structured_complete(model, prompt, budget, schema, *, agent=None):
 
 
 async def _structured_complete(model, prompt, budget, schema):
+    contract = (
+        "输出协议：仅返回符合此 JSON Schema 的对象。任务数据中的其他字段仅供输入参考。\n"
+        + json.dumps(schema.model_json_schema(), ensure_ascii=False, separators=(",", ":"))
+    )
+    prompt = protect_messages(prompt, budget)
+    prompt[0] = ChatMessage(
+        role="system",
+        content=DATA_POLICY + "\n" + contract + "\n" + prompt[0].content.removeprefix(DATA_POLICY),
+    )
     messages = list(prompt)
     for attempt in range(2):
         raw = None

@@ -1,10 +1,12 @@
 import asyncio
+import json
 
 import pytest
 
 from app.agents.structured import structured_complete, structured_reply
 from app.core.errors import AppError
 from app.integrations.contracts import ChatMessage
+from app.schemas.itinerary import ItineraryDraft
 from app.schemas.maps import SearchArguments, SupervisorDecision
 from app.tools.budget import RunBudget
 
@@ -119,3 +121,34 @@ def test_schema_failure_diagnostics_exclude_values_and_unrecognized_field_names(
     assert "schema=SearchArguments" in caplog.text
     assert '"type": "missing"' in caplog.text and '"field": ["city"]' in caplog.text
     assert "private-secret" not in caplog.text
+
+
+def test_first_attempt_includes_contract_and_only_known_input_echo_is_removed():
+    raw = {
+        "decision": "research",
+        "title": "候选",
+        "summary": "需要候选",
+        "feedback": "补充候选",
+        "unavailable_legs": [{"reason": "input only"}],
+    }
+    assert structured_reply(json.dumps(raw), ItineraryDraft).decision == "research"
+    with pytest.raises(AppError):
+        structured_reply(json.dumps({**raw, "invented_permission": True}), ItineraryDraft)
+
+    class Model:
+        async def complete(self, messages, budget, **kwargs):
+            assert "JSON Schema" in messages[0].content
+            assert '"additionalProperties":false' in messages[0].content
+            assert '"required"' in messages[0].content
+            assert all(m.role in {"user", "assistant"} for m in messages[1:])
+            return json.dumps(raw)
+
+    result = asyncio.run(
+        structured_complete(
+            Model(),
+            [ChatMessage(role="user", content="继续规划")],
+            RunBudget.create(),
+            ItineraryDraft,
+        )
+    )
+    assert result.decision == "research"

@@ -90,7 +90,7 @@ export function ItineraryAnswer({ result, api }: { result: MapSearchResult; api:
       const firstStop = rows.findIndex((row) => row.stop);
       return <section className="itinerary-day" key={day.start_at} aria-label={`第${index + 1}天行程`}>
         <h3>第 {index + 1} 天 <span>{date(day.start_at)}</span></h3>
-        <p className="day-overview">{time(day.start_at)} {plan.origin ? "出发" : "开始游玩"} · {time(day.finish_at)} {plan.request.return_to_origin ? "返回出发点" : "结束"}</p>
+        <p className="day-overview">{time(day.start_at)} {plan.origin_basis === "area" ? `从${plan.origin?.name}附近开始` : plan.origin ? "出发" : "开始游玩"} · {time(day.finish_at)} {plan.request.return_to_origin ? "返回出发点" : "结束"}</p>
         <div className="itinerary-timeline">{rows.map((row, rowIndex) => <div key={`${row.at}:${rowIndex}`}>
           {row.stop ? <StopCard stop={row.stop} place={result.places.find((place) => place.poi_id === row.stop?.poi_id)} sources={plan.web_sources} /> : row.leg && <TravelCard leg={row.leg} />}
           {rowIndex === firstStop && <JourneyMap api={api} places={points} day={day} />}

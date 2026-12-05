@@ -441,14 +441,17 @@ class RunRepository:
                 ),
             )
             connection.execute(
-                "UPDATE runs SET status = 'succeeded', tool_calls = ?, external_requests = ?, "
-                "llm_calls = ?, updated_at = ?, business_outcome = ? WHERE user_id = ? AND id = ?",
+                "UPDATE runs SET status = ?, tool_calls = ?, external_requests = ?, "
+                "llm_calls = ?, updated_at = ?, business_outcome = ?, error_code = ? "
+                "WHERE user_id = ? AND id = ?",
                 (
+                    "partial" if (map_result or {}).get("status") == "partial" else "succeeded",
                     counts["tool"],
                     counts["external"],
                     counts["llm"],
                     now_iso(),
                     business_outcome(map_result, json.loads(run["workflow_json"])),
+                    (map_result or {}).get("delivery_reason"),
                     self.auth.user_id,
                     run_id,
                 ),

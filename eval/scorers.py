@@ -10,7 +10,7 @@ def score_turn(turn, run, message, diagnostics, previous_ids):
         checks["error_category"] = run.get("error_category") == expected.error_category
     if expected.outcome:
         checks["business_outcome"] = diagnostics.get("business_outcome") == expected.outcome
-    if expected.status == "succeeded":
+    if expected.status in {"succeeded", "partial"}:
         checks["nonempty_answer"] = bool((message or {}).get("content", "").strip())
         checks["minimum_places"] = len(places) >= expected.min_places
         if expected.exact_places is not None:
@@ -19,6 +19,18 @@ def score_turn(turn, run, message, diagnostics, previous_ids):
         checks["place_provenance"] = all(
             row["source_ref"] == f"amap:poi:{row['poi_id']}" for row in places
         )
+        if expected.status == "partial":
+            outline = result.get("outline") or {}
+            checks["partial_disclosed"] = bool(
+                outline.get("candidate_only") and outline.get("warnings")
+            )
+            checks["no_unverified_timetable"] = result.get("itinerary") is None
+            stops = [stop for day in outline.get("days", []) for stop in day["stops"]]
+            checks["only_observed_candidates"] = bool(stops) and all(
+                stop["poi_id"] in {p["poi_id"] for p in places}
+                and stop.get("duration_minutes") is None
+                for stop in stops
+            )
         if expected.new_places:
             checks["additional_places"] = bool({row["poi_id"] for row in places} - previous_ids)
         if expected.no_repeats:

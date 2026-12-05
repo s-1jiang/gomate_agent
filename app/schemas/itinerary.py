@@ -25,6 +25,12 @@ class DayWindow(Strict):
         return self
 
 
+class ConstraintSource(Strict):
+    source: Literal["user", "context", "default"]
+    strength: Literal["hard", "preference"]
+    evidence: str = Field(default="", max_length=2000)
+
+
 class TripRequest(Strict):
     days: list[DayWindow] = Field(min_length=1, max_length=3)
     origin_name: str = Field(default="", max_length=80)
@@ -37,6 +43,9 @@ class TripRequest(Strict):
     buffer_minutes: int = Field(default=10, ge=0, le=30)
     assumptions: list[str] = Field(default_factory=list, max_length=8)
     requirements: list[str] = Field(default_factory=list, max_length=12)
+    inferred_fields: list[Literal["time_window", "origin", "mode"]] = Field(default_factory=list)
+    detail_level: Literal["outline", "timed"] = "timed"
+    constraint_sources: dict[str, ConstraintSource] = Field(default_factory=dict)
 
     @model_validator(mode="after")
     def check_days(self):
@@ -83,17 +92,45 @@ class ItineraryDraft(Strict):
         return self
 
 
+class ReviewIssue(Strict):
+    kind: Literal["user_constraint", "unsupported_claim", "wrong_place", "sequence_conflict"]
+    message: str = Field(min_length=1, max_length=500)
+    constraint: str = Field(default="", max_length=2000)
+    poi_id: str = ""
+    quote: str = Field(default="", max_length=700)
+
+
 class PlanReview(Strict):
     task_version: int = Field(ge=1)
     decision: Literal["approve", "revise", "clarify", "research"]
     feedback: str = Field(default="", max_length=1000)
     answer: str = Field(default="", max_length=700)
+    blocking_issues: list[ReviewIssue] = Field(default_factory=list, max_length=5)
+    suggestions: list[str] = Field(default_factory=list, max_length=5)
 
     @model_validator(mode="after")
     def check_feedback(self):
         if self.decision != "approve" and not (self.feedback or self.answer):
             raise ValueError("Review needs actionable feedback")
         return self
+
+
+class OutlineStop(StopDraft):
+    duration_minutes: int | None = Field(default=None, ge=15, le=240)
+    label: str
+    name: str
+
+
+class OutlineDay(Strict):
+    stops: list[OutlineStop]
+
+
+class PlanOutline(Strict):
+    title: str
+    summary: str
+    days: list[OutlineDay]
+    warnings: list[str] = Field(default_factory=list)
+    candidate_only: bool = False
 
 
 class WebEvidence(BaseModel):
@@ -154,6 +191,7 @@ class Itinerary(BaseModel):
     timezone: Literal["Asia/Shanghai"] = "Asia/Shanghai"
     request: TripRequest
     origin: Place | None = None
+    origin_basis: Literal["user", "area", "first_stop"] = "first_stop"
     days: list[ScheduledDay]
     warnings: list[str]
     web_sources: list[WebEvidence] = Field(default_factory=list)

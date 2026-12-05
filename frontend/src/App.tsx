@@ -42,6 +42,7 @@ import { KnowledgeDialog } from "./components/KnowledgeDialog";
 import { MessageSources } from "./components/MessageSources";
 import { MapPanel } from "./components/MapPanel";
 import { ItineraryAnswer } from "./components/ItineraryAnswer";
+import { OutlineAnswer } from "./components/OutlineAnswer";
 import { NearbyAnswer } from "./components/NearbyAnswer";
 import { Welcome } from "./components/Welcome";
 
@@ -753,7 +754,7 @@ export default function App() {
                         <span className="message-author">
                           {message.role === "user" ? "你" : "逛搭"}
                         </span>
-                        {message.map_result?.itinerary ? <ItineraryAnswer api={api} result={message.map_result} /> : message.map_result?.recommendation_groups?.length ? <NearbyAnswer result={message.map_result} /> : <p>{message.content}</p>}
+                        {message.map_result?.itinerary ? <ItineraryAnswer api={api} result={message.map_result} /> : message.map_result?.outline ? <OutlineAnswer outline={message.map_result.outline} /> : message.map_result?.recommendation_groups?.length ? <NearbyAnswer result={message.map_result} /> : <p>{message.content}</p>}
                         <MessageSources message={message} />
                       </div>
                     </article>
@@ -938,6 +939,9 @@ function RunStatus({ run }: { run: Run }) {
   if (active) {
     title = run.status === "queued" ? "正在排队" : "正在生成回复";
     text = "可以切换会话，回复会继续生成。";
+  } else if (run.status === "partial") {
+    title = "已提供部分建议";
+    text = "已有地点建议已保留，尚未完成的内容见回复说明。";
   } else if (run.status === "cancelled") { title = "回复已取消"; text = "可以继续提问。"; }
   else if (run.status === "waiting_user") {
     title = "请补充信息";
@@ -945,6 +949,15 @@ function RunStatus({ run }: { run: Run }) {
   } else if (run.error_code?.startsWith("ROUTE_") || run.error_code?.startsWith("INVALID_ROUTE_")) {
     title = "交通查询暂时不可用";
     text = "请稍后重试这次行程。";
+  } else if (["TOKEN_BUDGET_EXCEEDED", "BUDGET_EXCEEDED", "COST_BUDGET_EXCEEDED"].includes(run.error_code || "")) {
+    title = "生成额度不足";
+    text = "这次处理未能在可用额度内完成，可以缩小范围后再试。";
+  } else if (["INVALID_AGENT_OUTPUT", "EMPTY_MODEL_OUTPUT", "LLM_OUTPUT_TRUNCATED"].includes(run.error_code || "")) {
+    title = "回复整理未完成";
+    text = "这次结果未能整理成可用回复，请重新发送需求。";
+  } else if (["LLM_TIMEOUT", "RUN_TIMEOUT"].includes(run.error_code || "")) {
+    title = "处理超时";
+    text = "这次处理超过了等待时间，可以减少地点后再试。";
   }
   return (
     <div

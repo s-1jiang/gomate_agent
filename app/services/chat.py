@@ -17,7 +17,9 @@ from app.retrieval.repository import KnowledgeRepository
 from app.retrieval.service import RetrievalService
 from app.retrieval.summaries import routing_catalog
 from app.runtime.execution import AgentRuntime, ModelGateway
+from app.schemas.maps import WorkflowEvent
 from app.security.prompting import before_request
+from app.services.conversation_recall import recall_previous_request
 from app.tools.budget import RunBudget
 from app.workflows.supervisor import SupervisorWorkflow
 
@@ -103,6 +105,19 @@ class ChatService:
             run,
             self.settings.chat_history_messages,
         )
+        recalled = recall_previous_request(history)
+        if recalled is not None:
+            event = WorkflowEvent(
+                stage="complete", agent="supervisor", summary="已核对上一条用户消息"
+            )
+            await asyncio.to_thread(
+                repository.progress,
+                run["id"],
+                run["fencing_token"],
+                [event.model_dump(mode="json")],
+                dict(budget.counts),
+            )
+            return recalled, [], None, None
         query = history[-1]["content"]
         previous = [item["content"] for item in history[:-1] if item["role"] == "user"]
         if len(query) < 30 and previous:
@@ -167,6 +182,9 @@ class ChatService:
             budget=budget,
             emit=emit,
             user_text=history[-1]["content"],
+            previous_user_texts=[
+                item["content"] for item in history[:-1] if item["role"] == "user"
+            ],
             previous_results=[
                 item.get("map_result") or {}
                 for item in reversed(history[:-1])

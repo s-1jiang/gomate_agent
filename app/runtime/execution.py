@@ -21,6 +21,7 @@ from app.runtime.context import (
 )
 from app.runtime.repository import RuntimeRepository
 from app.security.prompting import protect_messages
+from app.tools.budget import delivery_reserve
 
 logger = logging.getLogger("gomate.execution")
 
@@ -104,7 +105,11 @@ class ModelGateway:
         while True:
             try:
                 return await asyncio.to_thread(
-                    self.runtime.repository.reserve_model, step, input_bound(messages), limit
+                    self.runtime.repository.reserve_model,
+                    step,
+                    input_bound(messages),
+                    limit,
+                    delivery_tokens=(delivery_reserve.get() or {}).get("tokens", 0),
                 )
             except AppError as exc:
                 delay = exc.retry_after or 1
@@ -124,9 +129,15 @@ class ModelGateway:
             raise AppError("AGENT_SCOPE_CHANGED", "任务角色不可用，请重新发起需求", 403)
         messages = protect_messages(messages, budget)
         limit = runtime.settings.chat_max_output_tokens
-        if node.stage == "search_arguments":
-            limit = min(limit, 512)
-        # Other phases keep their existing capacity: no clipping recommendation counts.
+        stage_limits = {
+            "search_arguments": 512,
+            "scope_routing": 256,
+            "anchor_selection": 256,
+            "transport_strategy": 256,
+            "research_plan": 768,
+            "itinerary_review": 1536,
+        }
+        limit = min(limit, stage_limits.get(node.stage, limit))
         payload = {
             "messages": [item.model_dump() for item in messages],
             "options": kwargs,
@@ -174,6 +185,7 @@ class ModelGateway:
                         "PROVIDER_NOT_CONFIGURED",
                         "PROMPT_CONTEXT_LIMIT",
                         "BUDGET_EXCEEDED",
+                        "DELIVERY_RESERVE",
                         "PROMPT_BOUNDARY_ERROR",
                         "TOKEN_BUDGET_EXCEEDED",
                         "COST_BUDGET_EXCEEDED",

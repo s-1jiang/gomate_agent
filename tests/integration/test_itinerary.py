@@ -16,6 +16,7 @@ class Scenario:
     web: bool = False
     long_first: bool = False
     revise_first: bool = False
+    soft_review: bool = False
     always_conflict: bool = False
     forged_source: bool = False
     forged_place: bool = False
@@ -145,9 +146,19 @@ def itinerary_scenario(client, settings):
             revise = scenario.revise_first and len(scenario.reviews) == 1
             answer = {
                 "task_version": 99 if scenario.stale_review else payload["task_version"],
-                "decision": "revise" if revise else "approve",
+                "decision": "revise" if revise or scenario.soft_review else "approve",
                 "feedback": "请保留第一站并增加休息安排" if revise else "",
                 "answer": "行程已审查",
+                "blocking_issues": [
+                    {
+                        "kind": "unsupported_claim",
+                        "quote": "沿步道慢走拍照",
+                        "message": "请保留第一站并增加休息安排",
+                    }
+                ]
+                if revise
+                else [],
+                "suggestions": ["餐厅资料不足，步行还可以更少"] if scenario.soft_review else [],
             }
             if scenario.research_first and len(scenario.reviews) == 1:
                 answer.update(
@@ -306,9 +317,9 @@ def test_full_itinerary_uses_route_time_and_persists_replay_without_extra_calls(
     assert plan["origin"]["poi_id"] == "O"
     assert plan["warnings"] == ["出发前请确认开放和预约信息。"]
     assert result["events"] == run["workflow_events"]
-    assert (run["llm_calls"], run["external_requests"], run["tool_calls"]) == (6, 11, 5)
+    assert (run["llm_calls"], run["external_requests"], run["tool_calls"]) == (7, 12, 5)
     assert client.post(path, headers=headers, json=body).json()["id"] == run["id"]
-    assert len(scenario.calls) == 6 and len(scenario.routes) == 3
+    assert len(scenario.calls) == 7 and len(scenario.routes) == 3
     assert client.get(path, headers=login("other")).status_code == 404
 
 
@@ -356,12 +367,14 @@ def test_supervisor_can_send_only_itinerary_back_for_semantic_revision(
 def test_conflicting_or_unobserved_plan_never_published(client, login, itinerary_scenario, invalid):
     setattr(itinerary_scenario, invalid, True)
     run, messages, _, _ = execute(client, login())
-    assert run["status"] == "succeeded", run
+    assert run["status"] == "partial", run
     result = messages[-1]["map_result"]
-    assert result["status"] == "revision_limit"
-    assert result["itinerary"] is None and not result["places"]
+    assert result["status"] == "partial"
+    assert result["itinerary"] is None and result["outline"]["candidate_only"]
+    assert {p["poi_id"] for p in result["places"]} == {"A", "B"}
     assert len(itinerary_scenario.drafts) == 3
-    assert messages[-1]["content"] == "暂时没能安排合适的行程，请调整时间或地点后重试。"
+    assert "FAKE" not in messages[-1]["content"] and "W999" not in messages[-1]["content"]
+    assert "完整安排尚未完成" in messages[-1]["content"]
 
 
 def test_web_sources_bound_to_place_and_private_context_not_sent(
@@ -493,7 +506,7 @@ def test_mixed_itinerary_still_enforces_total_walking_limit(client, login, itine
     scenario = itinerary_scenario
     scenario.transit_gap, scenario.walk_limit = True, 1500
     run, messages, _, _ = execute(client, login())
-    assert run["status"] == "succeeded", run
+    assert run["status"] == "partial", run
     assert messages[-1]["map_result"]["itinerary"] is None
     assert "步行距离超过用户上限" in scenario.drafts[-1]["feedback"]
     assert len(scenario.drafts) == 3 and len(scenario.routes) == 4

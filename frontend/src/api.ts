@@ -44,14 +44,20 @@ export interface MapPlace {
   purpose?: "general" | "activity" | "dining";
 }
 export interface MapSearchResult {
-  status: "approved" | "no_results" | "revision_limit" | "needs_clarification";
+  status: "approved" | "partial" | "no_results" | "revision_limit" | "needs_clarification";
   city: string;
   places: MapPlace[];
   events: WorkflowEvent[];
   review_rounds: number;
   searched_at: string;
   itinerary?: Itinerary | null;
+  outline?: PlanOutline | null;
+  delivery_reason?: string | null;
   recommendation_groups?: RecommendationGroup[];
+}
+export interface PlanOutline {
+  title: string; summary: string; candidate_only: boolean; warnings: string[];
+  days: { stops: (Omit<ScheduledStop, "arrival_at" | "departure_at" | "duration_minutes"> & { duration_minutes: number | null })[] }[];
 }
 export interface RecommendationGroup {
   area: Omit<MapPlace, "label" | "task_id" | "agent">;
@@ -90,6 +96,7 @@ export interface Itinerary {
     assumptions: string[]; requirements: string[]; buffer_minutes: number; max_walking_meters: number | null;
   };
   origin: Omit<MapPlace, "label" | "agent" | "task_id"> | null;
+  origin_basis?: "user" | "area" | "first_stop";
   days: ScheduledDay[]; warnings: string[]; web_sources: WebEvidence[];
   revision_count: number; generated_at: string;
 }

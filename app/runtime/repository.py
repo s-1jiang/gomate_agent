@@ -148,7 +148,7 @@ class RuntimeRepository:
                 ),
             )
 
-    def reserve_model(self, step, estimate, output_limit):
+    def reserve_model(self, step, estimate, output_limit, *, delivery_tokens=0):
         settings, now = self.settings, time.time()
         tokens = estimate + output_limit
         day, minute = int(now // 86400) * 86400, int(now // 60) * 60
@@ -188,6 +188,8 @@ class RuntimeRepository:
                     raise AppError(
                         "TOKEN_BUDGET_EXCEEDED", "本次或当日生成额度不足，请缩小范围后重试", 429
                     )
+                if index == 0 and used + tokens + delivery_tokens > limit:
+                    raise AppError("DELIVERY_RESERVE", "已为结果交付保留额度，停止可选增强", 429)
                 if index == 3 and row and row["requests"] >= settings.model_requests_per_minute:
                     raise AppError(
                         "MODEL_RATE_LIMITED",

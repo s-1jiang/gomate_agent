@@ -12,7 +12,9 @@ class AgentSpec:
 AGENTS = MappingProxyType(
     {
         "supervisor": AgentSpec(
-            "supervisor", "需求理解、起终点确认、任务分发与最终审查", frozenset({"resolve_place"})
+            "supervisor",
+            "需求理解与默认补全、执行深度、起终点确认、审查与部分交付",
+            frozenset({"resolve_place"}),
         ),
         "places": AgentSpec(
             "places", "餐饮、活动及通用地点候选查询", frozenset({"search_local_places"})

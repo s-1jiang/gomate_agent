@@ -1,14 +1,14 @@
 {
-  "version": "gomate-public-v1.1",
+  "version": "gomate-public-v1.2",
   "datasets": {
     "dev": {
       "cases": 80,
-      "sha256": "6636b0db5a9e24430025f18dfd977285b804d70337a305cfe2eee4f85e2465a0"
+      "sha256": "167e1e5e9ed821b170908fc9efd85d83490dad8fb3344ea2b10d85d6e8339d79"
     },
     "test": {
       "cases": 40,
       "sha256": "b737f28db72442a491f8534c4f8d6bf39cf91f04988e9460ce1f2234d7a27d40"
     }
   },
-  "scoring_note": "Unspecified expansion counts are model decisions; check new choices, and forbid repeats only when requested."
+  "scoring_note": "Partial delivery requires observed candidates, missing-information disclosure and no unverified timetable. Frozen test content is unchanged."
 }

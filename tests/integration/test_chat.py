@@ -48,6 +48,30 @@ def conversation(client, headers):
     return client.post("/api/v1/conversations", headers=headers, json={}).json()["id"]
 
 
+def test_previous_request_recall_is_exact_and_uses_no_model_or_private_retrieval(
+    client, login, provider, monkeypatch
+):
+    calls, _ = provider
+    headers = login()
+    sid = conversation(client, headers)
+    send(client, headers, sid, "高新万达有什么自助餐", "old")
+    send(client, headers, sid, "高新万达附近玩一天", "latest")
+    before = len(calls)
+
+    async def forbidden(*args, **kwargs):
+        raise AssertionError("Exact history recall must not retrieve private documents")
+
+    monkeypatch.setattr(client.app.state.chat.retrieval, "search", forbidden)
+    run, messages = send(client, headers, sid, "我刚刚问什么", "recall")
+    assert run["status"] == "succeeded"
+    assert messages[-1]["content"] == "你上一条问的是：“高新万达附近玩一天”。"
+    assert len(calls) == before
+    assert (run["llm_calls"], run["tool_calls"], run["external_requests"]) == (0, 0, 0)
+    other = conversation(client, headers)
+    _, messages = send(client, headers, other, "我刚刚问什么", "empty")
+    assert messages[-1]["content"] == "这是这个会话里的第一条提问。"
+
+
 def send(client, headers, session, text="你好", key="one"):
     path = f"/api/v1/conversations/{session}/messages"
     response = client.post(

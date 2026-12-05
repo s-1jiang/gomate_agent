@@ -8,7 +8,7 @@ class Strict(BaseModel):
 
 
 class Expected(Strict):
-    status: Literal["succeeded", "failed", "timed_out"] = "succeeded"
+    status: Literal["succeeded", "partial", "failed", "timed_out"] = "succeeded"
     outcome: str | None = None
     error_category: str | None = None
     min_places: int = Field(default=0, ge=0)

@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from app.core.errors import AppError
 from app.integrations.amap import AMapClient
-from app.planning.schedule import ScheduleConflict, build_schedule
+from app.planning.schedule import ScheduleConflict, build_schedule, validate_draft
 from app.schemas.itinerary import ItineraryDraft, RouteObservation, TripRequest
 from app.schemas.maps import MapPlace
 from app.tools.budget import RunBudget
@@ -26,6 +26,48 @@ def place(poi_id):
         task_id="task-1",
         agent="activity",
     )
+
+
+def test_after_lunch_activity_cannot_precede_the_only_lunch():
+    request = TripRequest(
+        days=[
+            {
+                "start_at": "2026-12-06T09:00:00+08:00",
+                "end_at": "2026-12-06T18:00:00+08:00",
+            }
+        ],
+        detail_level="outline",
+    )
+    draft = ItineraryDraft(
+        title="游玩",
+        summary="午餐后玩游戏",
+        days=[
+            {
+                "window_index": 0,
+                "stops": [
+                    {
+                        "poi_id": "A",
+                        "kind": "visit",
+                        "duration_minutes": 90,
+                        "reason": "午餐后继续玩游戏",
+                        "activities": [{"text": "玩游戏"}],
+                    },
+                    {
+                        "poi_id": "B",
+                        "kind": "meal",
+                        "duration_minutes": 60,
+                        "reason": "午餐",
+                        "activities": [{"text": "休息用餐"}],
+                    },
+                ],
+            }
+        ],
+    )
+    places = {key: place(key) for key in ("A", "B")}
+    with pytest.raises(ScheduleConflict, match="用餐后"):
+        validate_draft(draft, request, places, [])
+    draft.days[0].stops.reverse()
+    validate_draft(draft, request, places, [])
 
 
 @pytest.mark.parametrize("mode", ["walking", "driving"])

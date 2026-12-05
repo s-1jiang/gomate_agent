@@ -99,6 +99,25 @@ def test_token_limit_denies_before_provider_and_debits_nothing(client, settings)
         assert connection.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0] == 0
 
 
+def test_optional_token_reserve_is_atomic_and_released_for_final_delivery(client, settings):
+    settings.model_run_token_limit = 20000
+    runtime, budget, _, _ = claimed(client.app.state.database, settings)
+    model = Model()
+
+    async def scenario():
+        gateway = ModelGateway(model, runtime)
+        with budget.optional_work(tokens=18000):
+            with pytest.raises(AppError) as error:
+                await gateway.complete(PROMPT, budget)
+            assert error.value.code == "DELIVERY_RESERVE" and model.calls == 0
+        with client.app.state.database.connect() as connection:
+            assert connection.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0] == 0
+        await gateway.complete(PROMPT, budget)
+
+    asyncio.run(scenario())
+    assert model.calls == 1 and budget.counts["llm"] == 1
+
+
 def test_cache_pricing_and_actual_settlement_are_idempotent(client, settings):
     settings.model_input_miss_price = 2000000
     settings.model_input_hit_price = 200000

@@ -136,6 +136,20 @@ beforeEach(() => {
 });
 
 describe("GoMate workspace", () => {
+  it("loads a persisted partial reply without replacing it with a generic error", async () => {
+    sessionStorage.setItem("gomate.session", "test-token");
+    backend({ initial: [SESSION], initialRun: { ...RUN, status: "partial", error_code: "TOKEN_BUDGET_EXCEEDED" },
+      initialMessages: [{ id: "partial", role: "assistant", content: "已经核实的地点建议",
+        client_message_id: null, created_at: RUN.created_at }],
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole("button", { name: "打开会话：周末的想法" }));
+    expect(await screen.findByText("已经核实的地点建议")).toBeInTheDocument();
+    expect(await screen.findByText("已提供部分建议")).toBeInTheDocument();
+    expect(screen.queryByText("处理未完成")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "取消当前任务" })).not.toBeInTheDocument();
+  });
   it("keeps generating while viewing another conversation and resumes its answer on return", async () => {
     sessionStorage.setItem("gomate.session", "test-token");
     const other = { ...SESSION, id: "session-2", title: "另一段对话" };

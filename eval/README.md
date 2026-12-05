@@ -1,6 +1,6 @@
 # 场景评测
 
-`gomate-public-v1.1` 包含 120 条公开场景：开发集 80 条、冻结测试集 40 条。十类场景分别为普通问答、缺少位置、咖啡馆推荐、其他地点、多校区周边、多轮追加、明确数量、完整行程、私有资料引用和供应商/模型故障。每类按 8/4 划分，场景 ID 不重叠。
+`gomate-public-v1.2` 包含 120 条公开场景：开发集 80 条、冻结测试集 40 条。十类场景分别为普通问答、缺少位置、咖啡馆推荐、其他地点、多校区周边、多轮追加、明确数量、完整行程、私有资料引用和供应商/模型故障。每类按 8/4 划分，场景 ID 不重叠。
 
 ```powershell
 python -m eval.runner --mode mock --split dev --output-dir eval/reports/dev
@@ -24,6 +24,8 @@ python -m eval.runner --mode live --split dev --case-id coffee_01 --case-id more
 `datasets/manifest.json` 记录数据集 SHA256，读取时校验摘要和数量。数据集修改时一并更新版本及清单。开发集用于调参，冻结测试集用于独立验收；评测样例与在线知识库分开保存。
 
 v1.1 的追加推荐评分检查是否补充新地点；用户明确要求“不重复”时再检查全部不重复，明确数量时按该数量评分。比较历史结果时需使用相同版本及评分口径。
+
+v1.2 随部分交付协议更新开发集 failure_11：路线服务不可用时要求保留至少一处已查地点、标记 partial 和缺项，禁止发布未核实时间表或伪造候选。冻结测试集内容不变。新评分同时检查候选来源、缺项说明及未填入虚构停留时长，不将 partial 算作完整行程成功。
 
 运行器在临时应用中使用 inline 模式。默认 SQLite；显式 `--database postgresql` 使用 `GOMATE_EVAL_POSTGRES_URL` 的随机隔离 schema，配置见 [数据库文档](../docs/POSTGRESQL.md)。报告耗时包含实际调用和 API 检查，不包含生产队列等待或并发压力；模拟 Token 来自 fixture。完整口径见 [指标说明](../docs/EVALUATION_AND_METRICS.md)。
 
