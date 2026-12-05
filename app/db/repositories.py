@@ -394,16 +394,26 @@ class RunRepository:
         return history
 
     def finish(
-        self, run_id, fencing_token, content, sources, retrieval_status, counts, map_result=None
+        self,
+        run_id,
+        fencing_token,
+        content,
+        sources,
+        retrieval_status,
+        counts,
+        map_result=None,
+        *,
+        knowledge_catalog=None,
     ) -> bool:
         from app.observability.outcomes import business_outcome
-        from app.retrieval.repository import visible_sources
+        from app.retrieval.repository import verify_catalog_snapshot, visible_sources
 
         with self.database.connect(write=True) as connection:
             lock_resource(connection, "knowledge:" + self.auth.user_id)
             run = self._active(connection, run_id, fencing_token)
             if run is None:
                 return False
+            verify_catalog_snapshot(connection, self.auth, run["session_id"], knowledge_catalog)
             counts = {
                 key: max(counts[key], run[column])
                 for key, column in (

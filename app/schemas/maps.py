@@ -1,12 +1,18 @@
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from app.schemas.itinerary import Itinerary, RouteObservation, TripRequest
 from app.schemas.planning import Place
 
-Specialist = Literal["places", "activity", "dining"]
+Specialist = Literal["places"]
+SearchPurpose = Literal["general", "activity", "dining"]
+
+
+def query_role(value):
+    # Read old persisted results without re-registering retired execution identities.
+    return "places" if value in ("activity", "dining") else value
 
 
 class StrictModel(BaseModel):
@@ -14,9 +20,17 @@ class StrictModel(BaseModel):
 
 
 class Assignment(StrictModel):
-    agent: Specialist
+    agent: Specialist = "places"
+    purpose: SearchPurpose = "general"
     keyword: str = Field(min_length=1, max_length=80)
     instruction: str = Field(min_length=1, max_length=500)
+
+    @model_validator(mode="before")
+    @classmethod
+    def legacy_task(cls, value):
+        if isinstance(value, dict) and value.get("agent") in ("activity", "dining"):
+            return {**value, "purpose": value.get("purpose", value["agent"]), "agent": "places"}
+        return value
 
 
 class NearbyContext(StrictModel):
@@ -38,6 +52,7 @@ class SupervisorDecision(StrictModel):
     recommendation_count: int | None = Field(default=None, ge=1)
     nearby_mode: Literal["combine", "alternatives"] = "combine"
     more_options: bool = False
+    knowledge_needed: bool = False
 
     @model_validator(mode="after")
     def check_decision(self):
@@ -50,6 +65,10 @@ class SupervisorDecision(StrictModel):
         if self.kind != "plan" and self.trip is not None:
             raise ValueError("Only planning accepts a trip")
         return self
+
+
+class KnowledgeRoutingDecision(SupervisorDecision):
+    knowledge_needed: bool = Field(...)
 
 
 class SearchArguments(StrictModel):
@@ -102,16 +121,21 @@ class WorkflowEvent(BaseModel):
         "travel",
         "validate",
     ]
-    agent: Literal["supervisor", "places", "activity", "dining", "itinerary"]
+    agent: Literal["supervisor", "places", "research", "transport", "itinerary"]
     task_id: str | None = None
     task_version: int | None = None
     summary: str = Field(max_length=600)
+
+    _legacy_role = field_validator("agent", mode="before")(query_role)
 
 
 class MapPlace(Place):
     label: str
     task_id: str
     agent: Specialist
+    purpose: SearchPurpose = "general"
+
+    _legacy_role = field_validator("agent", mode="before")(query_role)
 
 
 class RecommendationGroup(BaseModel):

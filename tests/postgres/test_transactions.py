@@ -39,7 +39,7 @@ def test_parallel_migrations_are_atomic_repeatable_and_checked(pg_settings):
     database = Database.from_settings(pg_settings)
     try:
         with database.connect(write=True) as connection:
-            assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 8
+            assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 9
             connection.execute(
                 "UPDATE schema_migrations SET checksum='tampered' WHERE version=?",
                 ("0001_foundation",),
@@ -178,6 +178,10 @@ def test_lock_wait_and_pool_wait_are_bounded_and_pool_recovers(pg_database, pg_s
 def test_knowledge_sources_and_full_http_answer_survive_app_recreation(pg_settings):
     async def model(messages, budget, **kwargs):
         await budget.reserve("llm")
+        from eval.expert_fixtures import knowledge_reply
+
+        if decision := knowledge_reply([message.model_dump() for message in messages]):
+            return json.dumps(decision)
         return json.dumps({"kind": "answer", "answer": "周六图书馆集合。[R1]", "tasks": []})
 
     app = create_app(pg_settings)

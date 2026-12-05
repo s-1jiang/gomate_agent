@@ -36,7 +36,7 @@ docker compose up -d --build --wait
 - 每个 API / Worker 进程独立持有有界同步连接池，默认最大 8 条连接、最多 16 个等待者。获取连接最多等待配置秒数，并受调用方更短 timeout 限制；队列满立即拒绝。容量规划需计算所有实例的池大小之和，并为运维连接预留空间。
 - 每次 Repository 调用在短事务中完成；模型和地图请求不占用数据库事务。异常会回滚后归还连接，进程关闭时释放池。读事务设为只读，锁等待和单条 SQL 时间由事务局部设置限制，归还后不残留到下一个请求。这些设置不等同于整个业务任务的总时限。
 - 池拥塞、数据库断连和锁等待异常返回不包含驱动详情的 503/Retry-After；不自动重放已消费模型额度的任务。其他驱动错误的 HTTP 响应不包含 SQL 或数据值。
-- PostgreSQL 迁移位于 `app/db/postgres_migrations/`，当前版本为 `0008`。事务级迁移锁防止多实例同时执行 DDL，版本与内容摘要一起保存。已应用文件内容变化会拒绝启动，升级应追加迁移。epoch 时间使用 DOUBLE PRECISION，保留截止时间精度。
+- PostgreSQL 迁移位于 `app/db/postgres_migrations/`，当前版本为 `0009`。事务级迁移锁防止多实例同时执行 DDL，版本与内容摘要一起保存。已应用文件内容变化会拒绝启动，升级应追加迁移。epoch 时间使用 DOUBLE PRECISION，保留截止时间精度。
 - Repository 使用应用内固定 SQL 和驱动绑定参数。适配层只转换内部 qmark 占位符、保留引号/注释中的问号，并适配行访问方式；不会接收用户 SQL，也不会将值拼接进语句。
 
 ## 并发保护
@@ -54,7 +54,7 @@ docker compose up -d --build --wait
 
 ## 旧数据迁移
 
-迁移工具支持迁移记录完整的 `0006`、`0007` 或 `0008` SQLite 快照。快照必须通过完整性和外键检查，且没有 queued/running 任务；目标库必须为空。
+迁移工具支持迁移记录完整的 `0006`、`0007`、`0008` 或 `0009` SQLite 快照。快照必须通过完整性和外键检查，且没有 queued/running 任务；目标库必须为空。
 
 1. 构建新镜像，暂停前端入口，等未完成任务归零，再停止 API / Worker；保留所有数据卷。
 2. 用 SQLite backup API 生成最终一致性快照。不要在运行时只复制 `.db` 主文件而忽略 WAL。以下示例在服务停止后运行，备份名应按实际时间调整，已存在时会拒绝覆盖：
@@ -116,3 +116,5 @@ python -m eval.security_runner --mode mock --database postgresql --output-dir ev
 历史测试结果见 [PostgreSQL 测试记录](../eval/POSTGRES_BASELINE.md)。实现依据：[Psycopg 连接池](https://www.psycopg.org/psycopg3/docs/advanced/pool.html)、[PostgreSQL 事务锁](https://www.postgresql.org/docs/17/explicit-locking.html)、[SKIP LOCKED](https://www.postgresql.org/docs/17/sql-select.html)。
 
 `0007_agent_runtime.sql` 保存节点检查点、模型用量、共享额度、对账审计和熔断状态。`0008_hybrid_retrieval.sql` 增加倒排、向量及索引任务，默认不要求安装 pgvector 扩展。升级流程、金额单位及恢复语义见 [执行架构说明](AGENT_RUNTIME.md)，可选原生向量部署见 [RAG 文档](RAG.md)。
+
+`0009_knowledge_summaries.sql` 为资料增加短摘要及摘要算法版本。新资料同步生成本地摘要，旧资料由后台逐份补齐；不需要额外模型 Key，删除资料同时清理摘要。升级后 Supervisor 根据授权摘要按需触发检索。

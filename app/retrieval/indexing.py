@@ -9,6 +9,7 @@ from app.core.errors import AppError
 from app.core.identity import AuthContext
 from app.db.postgres import for_update, lock_resource
 from app.retrieval.provider import RetrievalProvider, configured, profile
+from app.retrieval.summaries import backfill_summary
 
 logger = logging.getLogger("gomate.retrieval.index")
 
@@ -18,9 +19,11 @@ class KnowledgeIndexer:
         self.database, self.settings = database, settings
         self.provider = provider or RetrievalProvider(database, settings)
         self.task = None
+        self._index_enabled = False
 
     def start(self):
-        if configured(self.settings) and self.task is None:
+        if self.task is None:
+            self._index_enabled = configured(self.settings)
             self.task = asyncio.create_task(self.loop())
 
     async def close(self):
@@ -32,7 +35,9 @@ class KnowledgeIndexer:
     async def loop(self):
         while True:
             try:
-                worked = await self.tick()
+                summarized = await asyncio.to_thread(backfill_summary, self.database)
+                indexed = await self.tick() if self._index_enabled else False
+                worked = summarized or indexed
             except asyncio.CancelledError:
                 raise
             except Exception:

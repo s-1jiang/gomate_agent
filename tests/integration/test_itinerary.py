@@ -8,6 +8,7 @@ import pytest
 from app.integrations.amap import AMapClient
 from app.integrations.deepseek import DeepSeekClient
 from app.integrations.tavily import TavilyClient
+from eval.expert_fixtures import expert_reply
 
 
 @dataclass
@@ -32,6 +33,7 @@ class Scenario:
     web_failure: bool = False
     research_first: bool = False
     research_from_planner: bool = False
+    corrupt_research: bool = False
     calls: list = field(default_factory=list)
     drafts: list = field(default_factory=list)
     reviews: list = field(default_factory=list)
@@ -66,7 +68,14 @@ def itinerary_scenario(client, settings):
             answer = {
                 "kind": "plan",
                 "city": "杭州市",
-                "tasks": [{"agent": "activity", "keyword": "公园", "instruction": "安排轻松游玩"}],
+                "tasks": [
+                    {
+                        "agent": "places",
+                        "purpose": "activity",
+                        "keyword": "公园",
+                        "instruction": "安排轻松游玩",
+                    }
+                ],
                 "trip": {
                     "days": [
                         {
@@ -88,7 +97,11 @@ def itinerary_scenario(client, settings):
                 data
             ).get("revision_feedback")
             answer = {"keyword": "博物馆" if revised else "公园", "city": "杭州市", "limit": 5}
-        elif "你是行程策划 Agent" in system:
+        elif (reply := expert_reply(system, json.loads(data))) is not None:
+            answer = reply
+            if scenario.corrupt_research and "整理检索资料" in system:
+                answer["findings"][0]["evidence_ids"] = ["W2"]
+        elif "你是方案组合 Agent" in system:
             payload = json.loads(data)
             scenario.drafts.append(payload)
             first = len(scenario.drafts) == 1
@@ -293,9 +306,9 @@ def test_full_itinerary_uses_route_time_and_persists_replay_without_extra_calls(
     assert plan["origin"]["poi_id"] == "O"
     assert plan["warnings"] == ["出发前请确认开放和预约信息。"]
     assert result["events"] == run["workflow_events"]
-    assert (run["llm_calls"], run["external_requests"], run["tool_calls"]) == (5, 10, 6)
+    assert (run["llm_calls"], run["external_requests"], run["tool_calls"]) == (6, 11, 5)
     assert client.post(path, headers=headers, json=body).json()["id"] == run["id"]
-    assert len(scenario.calls) == 5 and len(scenario.routes) == 3
+    assert len(scenario.calls) == 6 and len(scenario.routes) == 3
     assert client.get(path, headers=login("other")).status_code == 404
 
 
@@ -361,7 +374,7 @@ def test_web_sources_bound_to_place_and_private_context_not_sent(
     assert [row["label"] for row in plan["web_sources"]] == ["W1", "W2"]
     assert plan["days"][0]["stops"][0]["activities"][0]["evidence_ids"] == ["W1"]
     assert all(row["url"].startswith("https://parks.example.org/") for row in plan["web_sources"])
-    assert len(itinerary_scenario.queries) == 2 and run["tool_calls"] == 8
+    assert len(itinerary_scenario.queries) == 2 and run["tool_calls"] == 7
     assert "fake-tavily" not in json.dumps(messages)
 
 
@@ -376,7 +389,7 @@ def test_web_failure_keeps_replies_useful_without_provider_diagnostics(
     assert not plan["web_sources"]
     assert plan["warnings"] == ["出发前请确认开放和预约信息。"]
     assert "鉴权失败" not in json.dumps(messages, ensure_ascii=False)
-    assert "Optional itinerary research failed" in caplog.text
+    assert "Optional research unavailable" in caplog.text
 
 
 @pytest.mark.parametrize("case", ["ambiguous_origin", "route_failure"])
@@ -569,3 +582,54 @@ def test_full_itinerary_recovers_all_saved_nodes_without_repeating_providers(
     assert finished["status"] == "succeeded", finished
     assert finished["recovery_count"] == 1
     assert counts == (len(itinerary_scenario.calls), len(itinerary_scenario.routes))
+
+
+def test_four_experts_have_separate_persisted_nodes_before_supervisor_approval(
+    client,
+    login,
+    settings,
+    itinerary_scenario,
+):
+    settings.tavily_api_key = "fake-tavily"
+    headers = login()
+    run, messages, _, _ = execute(client, headers)
+    assert run["status"] == "succeeded", run
+    info = client.get(f"/api/v1/runs/{run['id']}/execution", headers=headers).json()
+    assert {step["agent"] for step in info["steps"]} == {
+        "supervisor",
+        "places",
+        "research",
+        "transport",
+        "itinerary",
+    }
+    assert any(
+        step["agent"] == "supervisor" and step["stage"] == "resolve" for step in info["steps"]
+    )
+    assert all(
+        step["agent"] == "transport"
+        for step in info["steps"]
+        if step["kind"] == "tool" and step["stage"] == "route"
+    )
+    assert messages[-1]["map_result"]["itinerary"]["web_sources"]
+    assert itinerary_scenario.drafts[-1]["research_report"]["findings"]
+    assert itinerary_scenario.reviews[-1]["transport_strategy"]["mode"] == "transit"
+
+
+def test_missing_origin_and_one_bad_research_citation_still_produce_an_approved_itinerary(
+    client,
+    login,
+    settings,
+    itinerary_scenario,
+):
+    settings.tavily_api_key = "fake-tavily"
+    itinerary_scenario.no_origin = True
+    itinerary_scenario.corrupt_research = True
+    run, messages, _, _ = execute(client, login())
+    assert run["status"] == "succeeded", run
+    plan = messages[-1]["map_result"]["itinerary"]
+    assert plan["origin"] is None and not plan["request"]["return_to_origin"]
+    assert len(plan["days"][0]["legs"]) == 1
+    assert plan["days"][0]["legs"][0]["origin_poi_id"] == "A"
+    report = itinerary_scenario.drafts[-1]["research_report"]
+    assert len(report["findings"]) == 1 and report["findings"][0]["poi_id"] == "B"
+    assert report["unknowns"] and itinerary_scenario.reviews

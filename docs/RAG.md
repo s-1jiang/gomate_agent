@@ -2,16 +2,22 @@
 
 私有知识库采用 BM25 关键词召回与向量召回，经 RRF 融合后调用重排模型，最终将最多 5 个片段提供给回答模型。Word（DOCX）先提取正文供用户确认，再与 TXT / Markdown 一样分块和索引，导入说明见 [聊天与来源](CHAT_AND_RAG.md)。用户和会话权限在召回、外部请求和结果使用时校验，来源使用 `[R1]` 等标签。
 
+聊天按需检索：每份资料保存时生成本地抽取式短摘要；Supervisor 在现有路由调用中结合摘要目录决定 `knowledge_needed`。目录只读授权元数据，不执行关键词或向量检索；跳过时不调用任何检索供应商。需要时检索原文，再进行回答或任务分发。摘要只用于相关性判断，不生成 R 来源，不替代原文证据。
+
 ## 数据流程
 
 ```mermaid
 flowchart TD
     Upload[TXT / Markdown] --> Chunk[分块与来源行号]
+    Upload --> Summary[本地抽取摘要]
     Chunk --> BM25[(关键词倒排记录)]
     Chunk --> Job[持久化索引任务]
     Job --> Embedding[硅基流动 Embedding]
     Embedding --> Dense[(向量与模型版本)]
-    Query[当前会话查询] --> ACL[用户与会话过滤]
+    Query[当前会话查询] --> Gate[Supervisor 根据授权摘要判断]
+    Summary --> Gate
+    Gate -->|需要原文| ACL[用户与会话过滤]
+    Gate -->|不需要| Direct[普通回答或专家任务]
     ACL --> BM25
     ACL --> QueryEmbedding[查询向量]
     QueryEmbedding --> Dense

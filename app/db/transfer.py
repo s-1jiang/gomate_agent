@@ -107,8 +107,9 @@ def snapshot(path):
             expected - removed
             for removed in (
                 set(),
-                {"0008_hybrid_retrieval"},
-                {"0007_agent_runtime", "0008_hybrid_retrieval"},
+                {"0009_knowledge_summaries"},
+                {"0008_hybrid_retrieval", "0009_knowledge_summaries"},
+                {"0007_agent_runtime", "0008_hybrid_retrieval", "0009_knowledge_summaries"},
             )
         ]
         if versions not in compatible:

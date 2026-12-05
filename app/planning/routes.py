@@ -40,8 +40,10 @@ class ItineraryRoutes:
         budget: RunBudget,
         *,
         walking_fallback_meters: int = 2000,
+        strategy=None,
     ):
         self.request, self.query, self.budget = request, query, budget
+        self.strategy = strategy
         self.walking_limit = walking_fallback_meters
         if request.max_walking_meters is not None:
             self.walking_limit = min(self.walking_limit, request.max_walking_meters)
@@ -73,6 +75,30 @@ class ItineraryRoutes:
         mode = self.request.mode
         value = await self.observed(start, end, mode, departure)
         if value is not None:
+            if (
+                mode == "transit"
+                and self.walking_limit > 0
+                and self.strategy
+                and self.strategy.compare_short_walk
+                and self.strategy.preference != "requested"
+            ):
+                try:
+                    walking = await self.observed(start, end, "walking", departure)
+                except AppError as exc:
+                    if not exc.code.startswith(("ROUTE_", "INVALID_ROUTE_")):
+                        raise
+                    logger.warning("Optional route comparison unavailable: %s", exc.code)
+                    return value
+                if (
+                    walking
+                    and max(walking.distance_meters, walking.walking_meters) <= self.walking_limit
+                ):
+                    key = (
+                        (lambda route: (route.walking_meters, route.duration_seconds))
+                        if self.strategy.preference == "least_walking"
+                        else (lambda route: (route.duration_seconds, route.walking_meters))
+                    )
+                    return min((value, walking), key=key)
             return value
         reason = f"该时段未查到{MODES[mode]}路线"
         if mode == "transit" and self.walking_limit > 0:

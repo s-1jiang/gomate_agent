@@ -1,6 +1,6 @@
 # 多 Agent 执行与恢复
 
-Supervisor 负责规划、分派、审查和定向返工。`app/runtime` 统一执行各角色的模型请求和地图/网页工具调用，将检查点、预算与用量保存在数据库中。
+Supervisor 负责需求理解、起终点确认、分派、审查和定向返工。地点查询、攻略研究、交通策略和方案组合四类角色的边界见 [专家协作](AGENTS.md)。`app/runtime` 统一执行模型请求和地图/网页工具调用，将检查点、预算与用量保存在数据库中。
 
 ```mermaid
 flowchart TD
@@ -10,7 +10,8 @@ flowchart TD
     G --> DB[(检查点 / 预算 / 用量)]
     A --> R[Supervisor 审查]
     R -->|定向修改| A
-    R --> P[行程 Agent]
+    R --> E[攻略研究与交通策略]
+    E --> P[方案组合 Agent]
     P --> V[路线与时间约束校验]
     V --> R
     P -->|候选不足：结构化 research| S

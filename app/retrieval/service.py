@@ -110,6 +110,7 @@ class RetrievalService:
             await asyncio.to_thread(self.bind, auth, run, fingerprint(payload))
 
         async def execute():
+            await budget.reserve("tool")
             return await self._search(store, auth, session_id, query, limit, budget, run)
 
         result = (

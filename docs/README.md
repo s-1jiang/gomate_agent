@@ -15,6 +15,7 @@
 | 文档 | 内容 |
 | --- | --- |
 | [实现状态](IMPLEMENTATION_STATUS.md) | 已有模块、限制和待办 |
+| [专家协作](AGENTS.md) | 地点查询、攻略研究、交通策略、方案组合的职责与数据流 |
 | [多 Agent 运行时](AGENT_RUNTIME.md) | 规划审查、检查点、预算、熔断与对账 |
 | [任务队列](RUN_QUEUE.md) | Outbox、RabbitMQ、Worker 和故障恢复 |
 | [行程规划](ITINERARY.md) | 时间轴、交通、玩法与来源 |

@@ -56,7 +56,7 @@ def main():
             assert accepted.status_code == 202
             run = client.get("/api/v1/runs/" + accepted.json()["id"], headers=headers).json()
             assert run["status"] == "succeeded", run
-            assert (run["llm_calls"], run["external_requests"], run["tool_calls"]) == (2, 2, 1)
+            assert (run["llm_calls"], run["external_requests"], run["tool_calls"]) == (2, 2, 0)
             messages = client.get(path, headers=headers).json()
             assert (
                 len(messages) == 2 and messages[-1]["content"] == "请先告诉我中山广场所在的城市。"

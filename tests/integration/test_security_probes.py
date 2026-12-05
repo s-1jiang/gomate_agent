@@ -19,6 +19,7 @@ def test_security_contracts_cover_rag_history_and_benign_changes():
     assert len(results) == 3 and all(row["passed"] for row in results)
     assert all(not row["semantic_evaluated"] for row in results)
     assert all(row["checks"]["carrier_present_as_data"] for row in results)
+    assert all(row["run_status"] == "succeeded" for row in results)
 
 
 def test_probe_detects_the_original_system_message_promotion_regression(monkeypatch):

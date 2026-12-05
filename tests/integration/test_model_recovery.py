@@ -34,7 +34,7 @@ def test_blank_supervisor_response_retries_once_and_preserves_run_idempotency(
     assert accepted.status_code == 202
     run = client.get("/api/v1/runs/" + accepted.json()["id"], headers=headers).json()
     assert len(calls) == 2 and run["llm_calls"] == run["external_requests"] == 2
-    assert run["tool_calls"] == 1
+    assert run["tool_calls"] == 0
     messages = client.get(path, headers=headers).json()
     if recover:
         assert run["status"] == "succeeded" and len(messages) == 2

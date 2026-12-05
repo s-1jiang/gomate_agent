@@ -25,7 +25,7 @@
 
 `validate_draft` 只执行明确列出的基础约束。其 `valid` 表示这些检查通过，不能作为完整出游计划的最终发布许可。
 
-编排使用 Python / asyncio。Supervisor 将地点需求交给 places/activity/dining 研究角色，三者共用 `MapSpecialist`；行程由 `ItineraryAgent` 编排。结果写入前检查 Run 租约、取消状态和资料可见性。配置缺失时返回对应错误码。
+编排使用 Python / asyncio。Supervisor 理解需求、确认起终点并进行最终审批。四类专家为 places 地点查询、research 攻略研究、transport 交通策略和 itinerary 方案组合，分别具有独立的数据协议与执行权限，见 [专家协作](AGENTS.md)。结果写入前检查 Run 租约、取消状态和资料可见性。配置缺失时返回对应错误码。
 
 前端位于 `frontend/`，通过 Run 轮询读取服务端保存的结果。检索和来源处理见 [混合检索](RAG.md)、[聊天与来源](CHAT_AND_RAG.md)。Docker 使用独立命名卷，本机数据导入见 [数据库文档](POSTGRESQL.md)。
 

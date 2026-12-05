@@ -33,10 +33,20 @@ class TavilyClient:
         self.settings, self.transport = settings, transport
 
     @observe_provider("tavily", "research")
-    async def research(self, *, place, city, budget):
+    async def research(self, *, place, city, budget, topics=None):
         key = self.settings.tavily_api_key.get_secret_value()
         if not key:
             return []
+        public_topics = {
+            "activities": "游玩看点 具体活动 官方",
+            "opening": "开放时间 最晚入场 官方",
+            "reservation": "预约 入场条件 官方",
+            "accessibility": "无障碍 参与限制 官方",
+        }
+        terms = " ".join(
+            public_topics[topic]
+            for topic in dict.fromkeys(topics or ["activities", "opening", "reservation"])
+        )
         await budget.reserve("external")
         timeout = min(self.settings.web_search_timeout_seconds, budget.remaining())
         try:
@@ -51,7 +61,7 @@ class TavilyClient:
                     headers={"Authorization": f"Bearer {key}"},
                     json={
                         # Send only public place research terms, never conversation/private RAG.
-                        "query": f"{city} {place.name} 游玩看点 开放时间 预约 官方",
+                        "query": f"{city} {place.name} {terms}",
                         "topic": "general",
                         "search_depth": "basic",
                         "max_results": 3,

@@ -8,7 +8,14 @@ def context():
         "city": "大连市",
         "recommendation_context": {
             "anchor_name": "大连理工大学",
-            "tasks": [{"agent": "activity", "keyword": "台球", "instruction": "打台球"}],
+            "tasks": [
+                {
+                    "agent": "places",
+                    "purpose": "activity",
+                    "keyword": "台球",
+                    "instruction": "打台球",
+                }
+            ],
         },
         "recommendation_groups": [
             {

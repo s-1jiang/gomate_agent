@@ -61,8 +61,18 @@ def nearby(client, settings):
                 "city": "杭州市",
                 "anchor_name": "示例大学(凌水校区)" if choice else "示例大学",
                 "tasks": [
-                    {"agent": "dining", "keyword": "餐厅", "instruction": "推荐吃饭地点"},
-                    {"agent": "activity", "keyword": "台球", "instruction": "饭后打台球，距离近"},
+                    {
+                        "agent": "places",
+                        "purpose": "dining",
+                        "keyword": "餐厅",
+                        "instruction": "推荐吃饭地点",
+                    },
+                    {
+                        "agent": "places",
+                        "purpose": "activity",
+                        "keyword": "台球",
+                        "instruction": "饭后打台球，距离近",
+                    },
                 ],
             }
             if scenario.anchorless:
@@ -71,7 +81,8 @@ def nearby(client, settings):
                     city="" if scenario.no_city else "杭州市",
                     tasks=[
                         {
-                            "agent": "dining",
+                            "agent": "places",
+                            "purpose": "dining",
                             "keyword": "咖啡馆",
                             "instruction": "喝咖啡看书，优先安静的选择",
                         },
@@ -80,7 +91,8 @@ def nearby(client, settings):
                             if scenario.single_destination
                             else [
                                 {
-                                    "agent": "activity",
+                                    "agent": "places",
+                                    "purpose": "activity",
                                     "keyword": "公园",
                                     "instruction": "再逛逛咖啡馆周边",
                                 }
@@ -96,7 +108,8 @@ def nearby(client, settings):
                     anchor_name="" if scenario.anchorless else "示例大学(凌水校区)",
                     tasks=[
                         {
-                            "agent": "dining",
+                            "agent": "places",
+                            "purpose": "dining",
                             "keyword": "咖啡馆",
                             "instruction": "保持安静、适合看书的偏好，多给可比较的店铺",
                         }
