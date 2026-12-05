@@ -21,7 +21,8 @@ class Scenario:
     tasks: list = field(
         default_factory=lambda: [
             {
-                "agent": "dining",
+                "agent": "places",
+                "purpose": "dining",
                 "keyword": "咖啡馆",
                 "instruction": "搜索咖啡馆",
             }
@@ -152,7 +153,8 @@ def test_supervisor_delegates_reviews_and_persists_only_observed_places(
     assert result["status"] == "approved"
     assert result["places"][0]["poi_id"] == "B001"
     assert result["places"][0]["location"]["coordinate_system"] == "GCJ02"
-    assert result["places"][0]["agent"] == "dining"
+    assert result["places"][0]["agent"] == "places"
+    assert result["places"][0]["purpose"] == "dining"
     assert result["places"][0]["source_ref"] == "amap:poi:B001"
     assert [event["stage"] for event in result["events"]] == [
         "route",
@@ -162,7 +164,7 @@ def test_supervisor_delegates_reviews_and_persists_only_observed_places(
         "complete",
     ]
     assert run["workflow_events"] == result["events"]
-    assert (run["llm_calls"], run["external_requests"], run["tool_calls"]) == (3, 4, 2)
+    assert (run["llm_calls"], run["external_requests"], run["tool_calls"]) == (3, 4, 1)
     replay = client.post(
         path, headers=headers, json={"content": "在杭州找咖啡馆", "client_message_id": "one"}
     )
@@ -175,13 +177,16 @@ def test_supervisor_delegates_reviews_and_persists_only_observed_places(
 def test_only_rejected_task_is_revised_and_receives_feedback_and_previous_result(
     client, login, map_scenario
 ):
-    map_scenario.tasks.append({"agent": "activity", "keyword": "公园", "instruction": "搜索公园"})
+    map_scenario.tasks.append(
+        {"agent": "places", "purpose": "activity", "keyword": "公园", "instruction": "搜索公园"}
+    )
     map_scenario.reviews = ["revise", "approve"]
     run, messages, _ = perform(client, login())
     assert run["status"] == "succeeded"
     assert sorted(map_scenario.map_calls) == sorted(["咖啡馆", "安静咖啡馆", "公园"])
     revised = [item for item in map_scenario.workers if item["task_version"] == 2]
-    assert len(revised) == 1 and revised[0]["assignment"]["agent"] == "dining"
+    assert len(revised) == 1 and revised[0]["assignment"]["agent"] == "places"
+    assert revised[0]["assignment"]["purpose"] == "dining"
     assert revised[0]["revision_feedback"] == "请改用安静咖啡馆重新查询"
     assert revised[0]["previous_result"]["places"][0]["poi_id"] == "B001"
     result = messages[-1]["map_result"]

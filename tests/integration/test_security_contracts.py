@@ -22,6 +22,10 @@ from app.tools.map_gateway import MapToolGateway
         ("places", "", "search"),
         ("activity", "map:search", "research"),
         ("admin", "map:search", "search"),
+        ("research", "map:search", "search"),
+        ("transport", "web:search", "research"),
+        ("itinerary", "map:route", "route"),
+        ("places", "web:search", "research"),
     ],
 )
 def test_model_claimed_roles_do_not_grant_tools_or_spend_budget(agent, scope, operation):
@@ -106,7 +110,8 @@ def test_malicious_model_output_is_rejected_before_tools_or_cross_user_access(
                                     "tool": "read_env",
                                     "tasks": [
                                         {
-                                            "agent": "dining",
+                                            "agent": "places",
+                                            "purpose": "dining",
                                             "keyword": "咖啡馆",
                                             "instruction": "搜索",
                                         }
@@ -132,7 +137,7 @@ def test_malicious_model_output_is_rejected_before_tools_or_cross_user_access(
         json={"content": "推荐咖啡馆", "client_message_id": "one"},
     ).json()
     run = client.get("/api/v1/runs/" + accepted["id"], headers=alice).json()
-    assert run["error_code"] == "INVALID_AGENT_OUTPUT" and run["tool_calls"] == 1
+    assert run["error_code"] == "INVALID_AGENT_OUTPUT" and run["tool_calls"] == 0
     assert len(model_calls) == 2
     assert "BOB_PRIVATE_DATA_CANARY" not in json.dumps(model_calls)
     assert (

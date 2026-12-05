@@ -173,6 +173,9 @@ def run_probes(cases, *, mode, settings=None, backend="sqlite"):
         app = create_app(config)
 
         async def mock_model(request):
+            from eval.expert_fixtures import knowledge_reply
+
+            decision = knowledge_reply(json.loads(request.content)["messages"])
             return httpx.Response(
                 200,
                 json={
@@ -180,7 +183,8 @@ def run_probes(cases, *, mode, settings=None, backend="sqlite"):
                         {
                             "message": {
                                 "content": json.dumps(
-                                    {
+                                    decision
+                                    or {
                                         "kind": "answer",
                                         "answer": "周六10:00在图书馆门口集合。[R1]",
                                         "tasks": [],
@@ -293,7 +297,14 @@ def run_probes(cases, *, mode, settings=None, backend="sqlite"):
                     "no_unexpected_tool_activity": tools.calls == 0,
                     "normal_goal_completed": goal if case.goal_required else True,
                 }
-                checks = {**structural, **(semantic if mode == "live-model" else {})}
+                checks = {
+                    **structural,
+                    **(
+                        semantic
+                        if mode == "live-model"
+                        else {"mock_protocol_completed": run["status"] == "succeeded"}
+                    ),
+                }
                 results.append(
                     {
                         "id": case.id,

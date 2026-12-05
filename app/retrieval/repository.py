@@ -14,6 +14,7 @@ from app.retrieval.provider import configured, profile
 from app.retrieval.ranking import terms as terms
 from app.retrieval.service import sources_for
 from app.retrieval.store import RetrievalStore, index_chunk
+from app.retrieval.summaries import SUMMARY_VERSION, summarize
 from app.schemas.knowledge import DocumentCreate
 
 
@@ -73,6 +74,27 @@ def visible_sources(connection, auth: AuthContext, session_id: str, sources: lis
     return result
 
 
+def verify_catalog_snapshot(connection, auth, session_id, snapshot):
+    if not snapshot:
+        return
+    marks = ",".join("?" for _ in snapshot)
+    current = {
+        row["id"]: row
+        for row in connection.execute(
+            "SELECT id,content_hash,document_version FROM knowledge_documents "
+            "WHERE user_id=? AND deleted_at IS NULL AND (session_id IS NULL OR session_id=?) "
+            "AND id IN (" + marks + ")",
+            (auth.user_id, session_id, *(row["id"] for row in snapshot)),
+        ).fetchall()
+    }
+    for row in snapshot:
+        live = current.get(row["id"])
+        if live is None or any(
+            live[key] != row[key] for key in ("content_hash", "document_version")
+        ):
+            raise AppError("KNOWLEDGE_CHANGED", "资料已删除或更新，请重新发送问题", 409)
+
+
 class KnowledgeRepository:
     def __init__(self, database: Database, auth: AuthContext):
         self.database, self.auth = database, auth
@@ -88,6 +110,8 @@ class KnowledgeRepository:
             "document_version": 1,
             "content_hash": digest(content),
             "created_at": now_iso(),
+            "summary": summarize(content),
+            "summary_version": SUMMARY_VERSION,
         }
         slices = list(chunks(content))
         with self.database.connect(write=True) as connection:
@@ -102,7 +126,8 @@ class KnowledgeRepository:
                 raise AppError("KNOWLEDGE_LIMIT", "最多保存 100 份资料，请先删除不需要的资料", 409)
             connection.execute(
                 "INSERT INTO knowledge_documents(id, user_id, session_id, title, source_ref, "
-                "content_hash, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "content_hash, created_at, summary, summary_version) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     item["id"],
                     self.auth.user_id,
@@ -111,6 +136,8 @@ class KnowledgeRepository:
                     item["source_ref"],
                     item["content_hash"],
                     item["created_at"],
+                    item["summary"],
+                    item["summary_version"],
                 ),
             )
             connection.executemany(
@@ -155,6 +182,19 @@ class KnowledgeRepository:
             ).fetchall()
         return [{**dict(row), "scope": "session" if row["session_id"] else "user"} for row in rows]
 
+    def catalog(self, session_id):
+        with self.database.connect() as connection:
+            require_conversation(connection, self.auth, session_id)
+            return [
+                dict(row)
+                for row in connection.execute(
+                    "SELECT id,title,summary,summary_version,document_version,content_hash "
+                    "FROM knowledge_documents WHERE user_id=? AND deleted_at IS NULL "
+                    "AND (session_id IS NULL OR session_id=?) ORDER BY created_at,id",
+                    (self.auth.user_id, session_id),
+                ).fetchall()
+            ]
+
     def delete(self, document_id: str) -> None:
         with self.database.connect(write=True) as connection:
             lock_resource(connection, "knowledge:" + self.auth.user_id)
@@ -166,7 +206,8 @@ class KnowledgeRepository:
             if row is None:
                 raise not_found()
             connection.execute(
-                "UPDATE knowledge_documents SET deleted_at = ? WHERE user_id = ? AND id = ?",
+                "UPDATE knowledge_documents SET deleted_at = ?,summary='',summary_version=0 "
+                "WHERE user_id = ? AND id = ?",
                 (now_iso(), self.auth.user_id, document_id),
             )
             connection.execute(

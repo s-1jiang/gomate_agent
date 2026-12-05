@@ -25,6 +25,18 @@ class MapToolGateway:
         if not agent or tool not in agent.allowed_tools or scope not in context.scopes:
             raise AppError("TOOL_FORBIDDEN", "此 Agent 无权调用工具", 403)
 
+    async def resolve(self, context, *, name, city, budget, limit=3):
+        self.authorize(context, "resolve_place", "map:resolve")
+        arguments = SearchArguments(keyword=name, city=city, limit=limit)
+        return await self.invoke(
+            context,
+            "resolve",
+            arguments.model_dump(),
+            self.provider.search_places,
+            TypeAdapter(list[Place]),
+            budget,
+        )
+
     async def route(self, context, *, origin, destination, mode, departure_at, budget):
         self.authorize(context, "get_route", "map:route")
         kwargs = dict(origin=origin, destination=destination, mode=mode, departure_at=departure_at)
@@ -32,12 +44,12 @@ class MapToolGateway:
             context, "route", kwargs, self.provider.get_route, TypeAdapter(RouteObservation), budget
         )
 
-    async def research(self, context, *, place, city, budget):
+    async def research(self, context, *, place, city, budget, topics=None):
         self.authorize(context, "search_web", "web:search")
         return await self.invoke(
             context,
             "research",
-            dict(place=place, city=city),
+            dict(place=place, city=city, **({"topics": topics} if topics else {})),
             self.web_provider.research,
             TypeAdapter(list[WebEvidence]),
             budget,

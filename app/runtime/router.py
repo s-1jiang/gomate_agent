@@ -39,6 +39,7 @@ def budget(request: Request, database: DatabaseDep, user: CurrentUser):
 def capabilities(request: Request, user: CurrentUser):
     settings = request.app.state.settings
     supported = {
+        "resolve_place": bool(settings.amap_web_service_key.get_secret_value()),
         "search_local_places": bool(settings.amap_web_service_key.get_secret_value()),
         "search_web": bool(settings.tavily_api_key.get_secret_value()),
         "get_route": bool(settings.amap_web_service_key.get_secret_value()),
@@ -46,6 +47,7 @@ def capabilities(request: Request, user: CurrentUser):
     return [
         {
             "agent": agent.name,
+            "responsibility": agent.responsibility,
             "tools": [
                 {
                     "name": tool,

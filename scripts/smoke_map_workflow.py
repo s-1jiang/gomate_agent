@@ -27,8 +27,18 @@ def main():
                 "kind": "search",
                 "city": "杭州市",
                 "tasks": [
-                    {"agent": "dining", "keyword": "咖啡馆", "instruction": "搜索咖啡馆"},
-                    {"agent": "activity", "keyword": "公园", "instruction": "搜索公园"},
+                    {
+                        "agent": "places",
+                        "purpose": "dining",
+                        "keyword": "咖啡馆",
+                        "instruction": "搜索咖啡馆",
+                    },
+                    {
+                        "agent": "places",
+                        "purpose": "activity",
+                        "keyword": "公园",
+                        "instruction": "搜索公园",
+                    },
                 ],
             }
         elif "只负责自己的任务" in system:
@@ -126,7 +136,7 @@ def main():
             assert (state["llm_calls"], state["external_requests"], state["tool_calls"]) == (
                 6,
                 9,
-                4,
+                3,
             )
             assert "fake-web-key" not in json.dumps(answer)
             print("PASS: Supervisor dispatch, review, targeted revision and map evidence")

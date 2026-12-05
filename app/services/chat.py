@@ -13,7 +13,9 @@ from app.integrations.contracts import ChatMessage, LanguageModel
 from app.integrations.tavily import TavilyClient
 from app.observability.provider import record_run
 from app.observability.repository import ObservationRepository
+from app.retrieval.repository import KnowledgeRepository
 from app.retrieval.service import RetrievalService
+from app.retrieval.summaries import routing_catalog
 from app.runtime.execution import AgentRuntime, ModelGateway
 from app.security.prompting import before_request
 from app.tools.budget import RunBudget
@@ -105,26 +107,41 @@ class ChatService:
         previous = [item["content"] for item in history[:-1] if item["role"] == "user"]
         if len(query) < 30 and previous:
             query = previous[-1][-1000:] + "\n" + query
-        if not runtime or not run.get("context_hash"):
-            await budget.reserve("tool")
-        retrieval = await self.retrieval.search(
-            auth,
-            run["session_id"],
-            query,
-            budget=budget,
-            run=run,
-            runtime=runtime,
+        documents = await asyncio.to_thread(
+            KnowledgeRepository(self.database, auth).catalog, run["session_id"]
         )
-        sources = retrieval["sources"]
+        catalog = routing_catalog(documents)
+        snapshot = [
+            {key: row[key] for key in ("id", "content_hash", "document_version")}
+            for row in documents
+        ]
+        run["_knowledge_catalog"] = snapshot
+        sources, searched = [], False
         budget.remaining()
-        prompt = make_prompt(history, sources, self.settings.chat_history_chars)
+        prompt = make_prompt(history, [], self.settings.chat_history_chars)
         if runtime:
             await runtime.bind(
                 {
                     "prompt": [item.model_dump() for item in prompt],
                     "history_maps": [item.get("map_result") for item in history],
+                    "knowledge_catalog": catalog,
+                    "knowledge_documents": snapshot,
                 }
             )
+
+        async def retrieve():
+            nonlocal sources, searched
+            result = await self.retrieval.search(
+                auth,
+                run["session_id"],
+                query,
+                budget=budget,
+                run=run,
+                runtime=runtime,
+            )
+            sources, searched = result["sources"], True
+            return make_prompt(history, sources, self.settings.chat_history_chars)
+
         events, lock = [], asyncio.Lock()
 
         async def emit(event):
@@ -155,7 +172,24 @@ class ChatService:
                 for item in reversed(history[:-1])
                 if item["role"] == "assistant"
             ],
+            knowledge_catalog=catalog,
+            retrieve=retrieve,
         )
+        if not searched:
+            await asyncio.to_thread(
+                self.retrieval.record,
+                auth,
+                run,
+                {
+                    "status": "skipped",
+                    "reason": "supervisor_skip" if documents else "empty_catalog",
+                    "catalog_documents": len(documents),
+                    "method": None,
+                    "dense_state": "skipped",
+                    "rerank_applied": False,
+                    "returned_chunks": 0,
+                },
+            )
         if map_result:
             map_result = map_result.model_dump(mode="json")
             map_result["events"] = events
@@ -166,7 +200,8 @@ class ChatService:
             content,
         )
         content, sources = attach_sources(content, sources)
-        return content, sources, "retrieved" if sources else "no_matches", map_result
+        retrieval_status = ("retrieved" if sources else "no_matches") if searched else None
+        return content, sources, retrieval_status, map_result
 
     async def run(self, auth: AuthContext, run_id: str, *, worker_id: str | None = None) -> None:
         repository = RunRepository(self.database, auth)
@@ -234,6 +269,7 @@ class ChatService:
                 retrieval_status,
                 budget.counts,
                 map_result,
+                knowledge_catalog=run.get("_knowledge_catalog"),
             )
             if not committed:
                 raise AppError("RUN_TIMEOUT", "任务已过期，回复未保存", 408)

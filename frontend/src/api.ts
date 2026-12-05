@@ -20,7 +20,8 @@ export interface Message {
 }
 export interface WorkflowEvent {
   stage: "route" | "dispatch" | "search" | "review" | "revise" | "complete" | "clarify" | "limit" | "research" | "plan" | "travel" | "validate";
-  agent: "supervisor" | "places" | "activity" | "dining" | "itinerary";
+  // Retired labels remain readable in historical conversation JSON.
+  agent: "supervisor" | "places" | "research" | "transport" | "itinerary" | "activity" | "dining";
   task_id: string | null;
   task_version: number | null;
   summary: string;
@@ -40,6 +41,7 @@ export interface MapPlace {
   label: string;
   task_id: string;
   agent: "places" | "activity" | "dining";
+  purpose?: "general" | "activity" | "dining";
 }
 export interface MapSearchResult {
   status: "approved" | "no_results" | "revision_limit" | "needs_clarification";
@@ -133,6 +135,8 @@ export interface KnowledgeDocument {
   content_hash: string;
   chunk_count: number;
   created_at: string;
+  summary?: string;
+  summary_version?: number;
   index_status?: "disabled" | "not_indexed" | "pending" | "running" | "ready" | "failed";
 }
 export interface KnowledgeInput {

@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from app.agents.map_specialist import structured_complete, structured_reply
+from app.agents.structured import structured_complete, structured_reply
 from app.core.errors import AppError
 from app.integrations.contracts import ChatMessage
 from app.schemas.maps import SearchArguments, SupervisorDecision

@@ -1,17 +1,18 @@
-import asyncio
 import logging
 from datetime import UTC, datetime
 
-from app.agents.itinerary import ItineraryAgent
-from app.agents.map_specialist import structured_complete
+from app.agents.itinerary import CombinationAgent
+from app.agents.research import ResearchAgent
+from app.agents.structured import structured_complete
+from app.agents.transport import TransportAgent
 from app.core.errors import AppError
 from app.integrations.contracts import ChatMessage
 from app.planning.places import match_origin
-from app.planning.routes import ItineraryRoutes, RouteConflict
+from app.planning.routes import RouteConflict
 from app.planning.schedule import ScheduleConflict, build_schedule
 from app.runtime.progress import ProgressGuard, ResearchRequired
 from app.schemas.itinerary import Itinerary, PlanReview
-from app.schemas.maps import SearchArguments, WorkflowEvent
+from app.schemas.maps import WorkflowEvent
 from app.security.prompting import data_message
 from app.tools.context import ToolContext
 
@@ -35,17 +36,6 @@ research 不得放宽用户硬约束，不能因未核实营业信息而要求�
 向用户追问时只问需要补充的出行条件，不暴露内部编号、分工、校验过程或开发配置。
 不能创建新时间窗口、放宽硬约束或直接返回修改后的行程，不输出推理过程。
 """
-
-
-async def gather_cancel_on_error(coroutines):
-    jobs = [asyncio.create_task(coroutine) for coroutine in coroutines]
-    try:
-        return await asyncio.gather(*jobs)
-    finally:
-        for job in jobs:
-            if not job.done():
-                job.cancel()
-        await asyncio.gather(*jobs, return_exceptions=True)
 
 
 class ItineraryWorkflow:
@@ -74,18 +64,19 @@ class ItineraryWorkflow:
                 )
             )
 
-        origin, sources = None, []
+        origin, sources, research_report = None, [], None
         warnings = ["出发前请确认开放和预约信息。"]
         if request.budget_fen is not None:
             warnings.append("具体费用以现场或官方信息为准。")
         if request.origin_name:
             await event(
-                "dispatch", "supervisor", f"分派给 places Agent：确认出发点 {request.origin_name}"
+                "dispatch", "supervisor", f"Supervisor 正在确认出发点 {request.origin_name}"
             )
-            origins = await self.gateway.search(
-                context("places", {"map:search"}),
-                SearchArguments(keyword=request.origin_name, city=result.city, limit=3),
-                budget,
+            origins = await self.gateway.resolve(
+                context("supervisor", {"map:resolve"}),
+                name=request.origin_name,
+                city=result.city,
+                budget=budget,
             )
             origin = match_origin(request.origin_name, origins, result.city)
             if origin is None:
@@ -95,53 +86,32 @@ class ItineraryWorkflow:
         # Keep a bounded planning pool; research costs never grow with arbitrary model output.
         places = {place.poi_id: place for place in result.places[:6]}
         if self.settings.tavily_api_key.get_secret_value():
-
-            async def research(place):
-                await event("research", place.agent, f"正在检索 {place.name} 的玩法与实用资料")
-                try:
-                    return await self.gateway.research(
-                        context(place.agent, {"web:search"}),
-                        place=place,
-                        city=result.city,
-                        budget=budget,
-                    )
-                except AppError as exc:
-                    if not exc.code.startswith(("WEB_", "INVALID_WEB_")):
-                        raise
-                    logger.warning("Optional itinerary research failed: %s", exc.code)
-                    return []
-
-            groups = await gather_cancel_on_error([research(place) for place in places.values()])
-            for group in groups:
-                for source in group:
-                    sources.append(source.model_copy(update={"label": f"W{len(sources) + 1}"}))
-        agent, feedback, previous = ItineraryAgent(self.model), "", None
+            await event("dispatch", "supervisor", "分派给 research Agent：研究地点玩法与实用条件")
+            sources, assessment = await ResearchAgent(self.model, self.gateway).execute(
+                places=places,
+                city=result.city,
+                context=context("research", {"web:search"}),
+                budget=budget,
+                emit=event,
+            )
+            research_report = assessment.model_dump(mode="json")
+        agent, feedback, previous = CombinationAgent(self.model), "", None
         progress = ProgressGuard()
         unavailable_legs, last_conflict = [], None
-
-        async def query_route(start, end, mode, departure):
-            await event("travel", "itinerary", f"查询 {start.name} → {end.name} 的交通（{mode}）")
-            return await self.gateway.route(
-                context("itinerary", {"map:route"}),
-                origin=start,
-                destination=end,
-                mode=mode,
-                departure_at=departure,
-                budget=budget,
-            )
-
-        routes = ItineraryRoutes(
-            request,
-            query_route,
-            budget,
+        await event("dispatch", "supervisor", "分派给 transport Agent：制定交通策略并查询真实路线")
+        strategy, routes = await TransportAgent(self.model, self.gateway).prepare(
+            request=request,
+            context=context("transport", {"map:route"}),
+            budget=budget,
             walking_fallback_meters=self.settings.transit_walk_fallback_meters,
+            emit=event,
         )
 
         for version in range(1, self.settings.max_review_rounds + 2):
             await event(
                 "dispatch",
                 "supervisor",
-                "分派给 itinerary Agent：安排时间、玩法、餐饮和路线",
+                "分派给 itinerary Agent：组合地点、玩法、餐饮与停留安排",
                 version,
             )
             payload = {
@@ -152,6 +122,8 @@ class ItineraryWorkflow:
                 "allowed_poi_ids": list(places),
                 "origin": origin.model_dump(mode="json") if origin else None,
                 "web_sources": [source.model_dump(mode="json") for source in sources],
+                "research_report": research_report,
+                "transport_strategy": strategy.model_dump(mode="json"),
                 "feedback": feedback,
                 "previous_draft": previous,
                 "unavailable_legs": unavailable_legs,

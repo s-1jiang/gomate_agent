@@ -29,6 +29,17 @@ def main():
             assert self.headers["Authorization"] == "Bearer fake-smoke-key"
             body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
             calls.append(body)
+            needs_knowledge = False
+            for message in body["messages"]:
+                try:
+                    data = json.loads(message["content"])
+                except ValueError:
+                    continue
+                if (
+                    isinstance(data, dict)
+                    and data.get("_data_context", {}).get("type") == "knowledge_catalog"
+                ):
+                    needs_knowledge = bool(data["documents"])
             payload = json.dumps(
                 {
                     "choices": [
@@ -39,6 +50,7 @@ def main():
                                         "kind": "answer",
                                         "answer": "The riverside path suits walking. [R1]",
                                         "tasks": [],
+                                        "knowledge_needed": needs_knowledge,
                                     }
                                 )
                             },
@@ -124,7 +136,7 @@ def main():
 
             finished(run["id"])
             assert request(path, body)["id"] == run["id"]
-            assert len(calls) == 1
+            assert len(calls) == 2
             messages = request(path)
             assert len(messages) == 2 and messages[-1]["role"] == "assistant"
             source = messages[-1]["sources"][0]

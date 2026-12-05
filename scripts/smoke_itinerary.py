@@ -26,7 +26,14 @@ class ScriptedModel:
             value = {
                 "kind": "plan",
                 "city": "杭州市",
-                "tasks": [{"agent": "activity", "keyword": "公园", "instruction": "轻松半日游"}],
+                "tasks": [
+                    {
+                        "agent": "places",
+                        "purpose": "activity",
+                        "keyword": "公园",
+                        "instruction": "轻松半日游",
+                    }
+                ],
                 "trip": {
                     "days": [
                         {
@@ -43,7 +50,21 @@ class ScriptedModel:
             }
         elif "只负责自己的任务" in system:
             value = {"keyword": "公园", "city": "杭州市", "limit": 5}
-        elif "你是行程策划 Agent" in system:
+        elif "你是 research 攻略研究 Agent" in system:
+            data = json.loads(messages[-1].content)
+            value = (
+                {
+                    "targets": [
+                        {"poi_id": p["poi_id"], "topics": ["activities"]} for p in data["places"]
+                    ]
+                }
+                if "sources" not in data
+                else {"findings": [], "unknowns": [], "followup": None}
+            )
+        elif "你是 transport 交通策略 Agent" in system:
+            data = json.loads(messages[-1].content)
+            value = {"mode": data["request"]["mode"], "preference": "requested"}
+        elif "你是方案组合 Agent" in system:
             data = json.loads(messages[-1].content)
             self.drafts += 1
             if self.drafts > 1:
@@ -202,7 +223,7 @@ def main():
             assert len(plan["days"][0]["legs"]) == 3
             assert client.post(path, headers=headers, json=body).json()["id"] == run["id"]
             assert model.drafts == model.reviews == 2
-            assert (run["llm_calls"], run["external_requests"], run["tool_calls"]) == (7, 14, 8)
+            assert (run["llm_calls"], run["external_requests"], run["tool_calls"]) == (10, 17, 7)
             if options.output:
                 options.output.parent.mkdir(parents=True, exist_ok=True)
                 options.output.write_text(

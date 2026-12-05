@@ -241,10 +241,15 @@ def test_execution_and_budget_endpoints_are_owner_scoped(client, login):
     assert client.get(f"/api/v1/runs/{run_id}/execution", headers=bob).status_code == 404
     assert client.get("/api/v1/usage/budget", headers=bob).json()["allocated_tokens"] == 0
     capabilities = client.get("/api/v1/agents/capabilities", headers=alice).json()
-    weather = next(
-        tool for agent in capabilities for tool in agent["tools"] if tool["name"] == "get_weather"
-    )
-    assert not weather["implemented"] and not weather["configured"]
+    assert {agent["agent"] for agent in capabilities} == {
+        "supervisor",
+        "places",
+        "research",
+        "transport",
+        "itinerary",
+    }
+    assert all(tool["implemented"] for agent in capabilities for tool in agent["tools"])
+    assert all(agent["responsibility"] for agent in capabilities)
 
 
 def test_entire_workflow_replays_saved_nodes_after_worker_crash(client, settings, monkeypatch):

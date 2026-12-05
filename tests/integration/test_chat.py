@@ -13,6 +13,7 @@ from app.db.repositories import AuthRepository, ConversationRepository, RunRepos
 from app.integrations.deepseek import DeepSeekClient
 from app.retrieval.repository import KnowledgeRepository, digest
 from app.schemas.knowledge import DocumentCreate
+from eval.expert_fixtures import knowledge_reply
 
 
 @pytest.fixture
@@ -22,6 +23,7 @@ def provider(client, settings):
 
     async def handler(request):
         calls.append(json.loads(request.content))
+        decision = knowledge_reply(calls[-1]["messages"])
         return httpx.Response(
             200,
             json={
@@ -29,7 +31,7 @@ def provider(client, settings):
                     {
                         "message": {
                             "content": json.dumps(
-                                {"kind": "answer", "answer": answers[-1], "tasks": []}
+                                decision or {"kind": "answer", "answer": answers[-1], "tasks": []}
                             )
                         },
                         "finish_reason": "stop",
@@ -83,10 +85,10 @@ def test_text_chat_history_idempotency_and_persistence(client, login, provider):
     session = conversation(client, headers)
     run, messages = send(client, headers, session, "我的名字是小王")
     assert run["status"] == "succeeded"
-    assert (run["llm_calls"], run["external_requests"], run["tool_calls"]) == (1, 1, 1)
+    assert (run["llm_calls"], run["external_requests"], run["tool_calls"]) == (1, 1, 0)
     assert [message["role"] for message in messages] == ["user", "assistant"]
     assert messages[-1]["content"] == "这是文字回复。"
-    assert messages[-1]["retrieval_status"] == "no_matches"
+    assert messages[-1]["retrieval_status"] is None
     assert messages[-1]["sources"] == []
     send(client, headers, session, "我的名字是小王")
     assert len(calls) == 1  # Same request ID does not produce another paid model call.
@@ -125,7 +127,7 @@ def test_retrieved_evidence_labels_hashes_and_deleted_source_redaction(client, l
     assert source["excerpt"] == original.replace("\r\n", "\n")
     assert source["content_hash"] == digest(source["excerpt"])
     assert source["document_hash"] == doc["content_hash"]
-    prompt = calls[0]["messages"]
+    prompt = calls[-1]["messages"]
     assert "周末散步建议走河边" in prompt[-2]["content"]
     assert json.loads(prompt[-2]["content"])["_data_context"]["type"] == "retrieval_sources"
     assert prompt[-1]["content"] == "周末散步有什么建议？"
@@ -303,7 +305,14 @@ def test_deleting_evidence_during_inference_discards_answer(client, settings):
     class DeletingModel:
         async def complete(self, messages, budget, **kwargs):
             knowledge.delete(doc["id"])
-            return json.dumps({"kind": "answer", "answer": "依据旧资料。[R1]", "tasks": []})
+            return json.dumps(
+                {
+                    "kind": "answer",
+                    "answer": "依据旧资料。[R1]",
+                    "tasks": [],
+                    "knowledge_needed": False,
+                }
+            )
 
     service = client.app.state.chat
     service.model = DeletingModel()
@@ -334,4 +343,4 @@ def test_upgrade_preserves_existing_messages_and_is_repeatable(tmp_path):
         row = connection.execute("SELECT * FROM messages").fetchone()
         assert row["content"] == "old content"
         assert row["sources_json"] == "[]" and row["retrieval_status"] is None
-        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 8
+        assert connection.execute("SELECT COUNT(*) FROM schema_migrations").fetchone()[0] == 9

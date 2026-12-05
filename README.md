@@ -8,7 +8,7 @@ GoMate 是一个本地生活推荐与同城行程规划项目。用户通过对�
 
 - **地点推荐**：按城市、区域或校区查找餐饮与活动地点，支持在后续对话中补充条件、追加推荐。推荐数量由模型结合用户要求和候选结果决定。
 - **行程规划**：生成同城一至三天的时间轴，展示每站玩法、停留时长、逐段交通、返程和地图。路线与时间冲突会退回修改。
-- **私有知识库**：导入 Word（DOCX）、TXT / Markdown，支持 BM25、向量召回、RRF 融合与重排，按用户或会话范围过滤，回答附带资料名称、行号和原文片段。
+- **私有知识库**：导入 Word（DOCX）、TXT / Markdown，保存时生成短摘要，Supervisor 按需触发 BM25、向量召回、RRF 融合与重排，按用户或会话范围过滤，回答附带资料名称、行号和原文片段。
 - **后台执行**：RabbitMQ 与独立 Worker 执行任务，切换会话或关闭网页后继续处理。检查点支持有限故障恢复，结果未知的模型请求停止自动重试。
 - **运行管理**：持久化任务、来源和用量，提供共享模型额度、失败熔断、取消与超时处理，以及归属用户可读的执行诊断。
 
@@ -21,7 +21,7 @@ flowchart LR
     DB --> Outbox[Outbox 发布器]
     Outbox --> MQ[RabbitMQ]
     MQ --> Worker[Worker / Supervisor]
-    Worker --> Agents[地点研究 / 行程 Agent]
+    Worker --> Agents[地点查询 / 攻略研究 / 交通策略 / 方案组合]
     Agents --> Review[Supervisor 审查]
     Review -->|修改| Agents
     Review -->|通过| DB
@@ -29,7 +29,7 @@ flowchart LR
     Gateway --> Providers[DeepSeek / 高德 / Tavily]
 ```
 
-Supervisor 负责规划、分派和审查。`places`、`activity`、`dining` 三类研究角色共用地点研究实现，`itinerary` 负责行程编排。候选不足时可返回研究阶段；路线、时间和来源由程序校验。恢复、返工和调用预算的处理见 [多 Agent 运行时](docs/AGENT_RUNTIME.md)。
+Supervisor 负责理解需求、确认起终点、分派任务与最终审查。四类专家分别为 `places` 地点查询、`research` 攻略研究、`transport` 交通策略和 `itinerary` 方案组合。餐饮和游玩用任务的 `purpose` 区分，不再作为独立执行角色。候选不足时可返回查询阶段；路线、时间和来源由程序校验。职责与数据流见 [专家协作](docs/AGENTS.md)，检查点和共享预算见 [多 Agent 运行时](docs/AGENT_RUNTIME.md)。
 
 ## 快速启动
 

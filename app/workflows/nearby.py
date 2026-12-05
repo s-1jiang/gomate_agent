@@ -2,13 +2,13 @@ import logging
 import re
 from datetime import UTC, datetime
 
-from app.agents.map_specialist import MapSpecialist, MapTask, structured_complete
+from app.agents.structured import structured_complete
+from app.agents.transport import TransportAgent
 from app.core.errors import AppError
 from app.integrations.contracts import ChatMessage
 from app.planning.places import match_origin, normalized_name, recommendation_areas
 from app.schemas.maps import (
     AreaSelection,
-    Assignment,
     MapPlace,
     MapSearchResult,
     NearbyContext,
@@ -171,23 +171,15 @@ class NearbyWorkflow:
             areas = [base_place(place) for place in discovery.places]
         elif areas_override is None:
             await event(
-                "dispatch", "supervisor", f"分派给 places Agent：确认 {decision.anchor_name} 的区域"
+                "dispatch", "supervisor", f"Supervisor 正在确认 {decision.anchor_name} 的区域"
             )
-            lookup = MapTask(
-                "area-lookup",
-                1,
-                Assignment(
-                    agent="places",
-                    keyword=decision.anchor_name,
-                    instruction="查找用户所说的机构或校区主体，保留不同主校区，不找校门、楼宇和技术中心",
-                ),
-                city,
-                fixed_keyword=True,
+            candidates = await gateway.resolve(
+                context("supervisor", "map:resolve"),
+                name=decision.anchor_name,
+                city=city,
+                budget=budget,
+                limit=25,
             )
-            outcome = await MapSpecialist(self.model, gateway).execute(
-                lookup, context("places", "map:search"), budget
-            )
-            candidates = [Place.model_validate(place) for place in outcome["places"]]
             areas = recommendation_areas(decision.anchor_name, candidates, city)
         else:
             areas = areas_override
@@ -342,14 +334,13 @@ class NearbyWorkflow:
             if decision.nearby_mode == "combine" and len(chosen) == 2:
                 first, second = chosen
                 await event(
-                    "dispatch", "supervisor", "分派给 itinerary Agent：查询餐饮与娱乐地点的步行衔接"
+                    "dispatch", "supervisor", "分派给 transport Agent：查询餐饮与娱乐地点的步行衔接"
                 )
                 try:
-                    group.route = await gateway.route(
-                        context("itinerary", "map:route"),
+                    group.route = await TransportAgent(self.model, gateway).connection(
+                        context("transport", "map:route"),
                         origin=first,
                         destination=second,
-                        mode="walking",
                         departure_at=datetime.now(UTC),
                         budget=budget,
                     )
@@ -357,6 +348,7 @@ class NearbyWorkflow:
                     if not exc.code.startswith(("ROUTE_", "INVALID_ROUTE_")):
                         raise
                     logger.warning("Optional nearby connection unavailable: %s", exc.code)
+                await event("travel", "transport", "已处理两处地点的实际步行衔接查询")
                 await event("review", "supervisor", "核对地点组合与实际返回的步行衔接")
             combined.recommendation_groups.append(group)
         if combined.places:

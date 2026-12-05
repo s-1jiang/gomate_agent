@@ -11,6 +11,7 @@ import httpx
 from app.integrations.amap import AMapClient
 from app.integrations.deepseek import DeepSeekClient
 from app.integrations.tavily import TavilyClient
+from eval.expert_fixtures import expert_reply, knowledge_reply
 
 FIXTURE_VERSION = "public-synthetic-v1"
 
@@ -56,6 +57,8 @@ class FixtureProviders:
 
     def model_reply(self, system, messages):
         spec = self.spec
+        if (decision := knowledge_reply(messages)) is not None:
+            return decision
         if "搜索实际地点" in system:
             if spec.kind in {"answer", "clarify"}:
                 answer = (
@@ -80,7 +83,8 @@ class FixtureProviders:
                 return {"kind": spec.kind, "answer": answer, "tasks": []}
             tasks = [
                 {
-                    "agent": spec.agent,
+                    "agent": "places",
+                    "purpose": spec.agent if spec.agent in ("dining", "activity") else "general",
                     "keyword": spec.keyword,
                     "instruction": "按当前用户需求查找合适地点",
                 }
@@ -122,7 +126,9 @@ class FixtureProviders:
             if goal.get("more_options"):
                 amount += len(goal.get("previous_places", []))
             return {"keyword": data["assignment"]["keyword"], "city": data["city"], "limit": amount}
-        if "你是行程策划 Agent" in system:
+        if (reply := expert_reply(system, data)) is not None:
+            return reply
+        if "你是方案组合 Agent" in system:
             return {
                 "title": "公开样例行程",
                 "summary": "在同城轻松游览。",

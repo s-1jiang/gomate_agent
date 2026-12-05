@@ -41,6 +41,8 @@ class DocumentOut(BaseModel):
     content_hash: str
     chunk_count: int
     created_at: datetime
+    summary: str = ""
+    summary_version: int = 0
     index_status: Literal["disabled", "not_indexed", "pending", "running", "ready", "failed"] = (
         "disabled"
     )
