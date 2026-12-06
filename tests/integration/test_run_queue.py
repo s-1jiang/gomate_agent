@@ -15,6 +15,10 @@ from app.main import create_app
 from app.services.chat import ChatService
 from app.worker import QueueWorker
 
+# A deadlock guard, not a startup SLA: shared Windows runners can take more than
+# two seconds to complete the database/checkpoint writes before the model starts.
+ASYNC_TEST_TIMEOUT = 30
+
 
 class FakeBroker:
     def __init__(self, settings=None):
@@ -98,7 +102,7 @@ def test_api_restart_does_not_interrupt_independent_worker(queued_settings):
             identity = QueueRepository(database).identity(run["id"])
             service = ChatService(database, queued_settings, Model())
             job = asyncio.create_task(service.run(identity, run["id"], worker_id="independent"))
-            await asyncio.wait_for(entered.wait(), 2)
+            await asyncio.wait_for(entered.wait(), ASYNC_TEST_TIMEOUT)
         with TestClient(create_app(queued_settings)) as second:
             assert (
                 second.get("/api/v1/runs/" + run["id"], headers=headers).json()["status"]
@@ -111,7 +115,7 @@ def test_api_restart_does_not_interrupt_independent_worker(queued_settings):
                 == "running"
             )
             release.set()
-            await asyncio.wait_for(job, 2)
+            await asyncio.wait_for(job, ASYNC_TEST_TIMEOUT)
             messages = second.get(path, headers=headers).json()
             assert len(messages) == 2 and messages[-1]["content"] == "后台生成完成"
             assert second.get("/api/v1/runs/" + run["id"], headers=headers).json()["llm_calls"] == 1
@@ -187,7 +191,10 @@ def delivery(run_id):
     return Delivery(json.dumps({"version": 1, "run_id": run_id}).encode())
 
 
-def test_duplicate_delivery_executes_once_and_does_not_remove_live_owner(queued_settings):
+@pytest.mark.parametrize("startup_delay", [0, 2.1], ids=["normal", "slow-startup"])
+def test_duplicate_delivery_executes_once_and_does_not_remove_live_owner(
+    queued_settings, monkeypatch, startup_delay
+):
     app = create_app(queued_settings)
     database = app.state.database
     database.migrate()
@@ -210,20 +217,39 @@ def test_duplicate_delivery_executes_once_and_does_not_remove_live_owner(queued_
         model = Model()
         service = ChatService(database, queued_settings, model)
         worker = QueueWorker(database, queued_settings, service=service, broker=FakeBroker())
+        identity = worker.repository.identity
+        first_lookup = True
+
+        def delayed_identity(run_id):
+            nonlocal first_lookup
+            if first_lookup:
+                first_lookup = False
+                time.sleep(startup_delay)
+            return identity(run_id)
+
+        monkeypatch.setattr(worker.repository, "identity", delayed_identity)
         first, duplicate = delivery(run["id"]), delivery(run["id"])
         job = asyncio.create_task(worker.process(first))
-        await asyncio.wait_for(entered.wait(), 2)
-        await worker.process(duplicate)
-        assert len(worker.active) == 1 and duplicate.acked == 1
-        release.set()
-        await asyncio.wait_for(job, 2)
-        assert model.calls == 1 and first.acked == 1 and not worker.active
-        redelivery = delivery(run["id"])
-        await worker.process(redelivery)
-        assert model.calls == 1 and redelivery.acked == 1
+        try:
+            await asyncio.wait_for(entered.wait(), ASYNC_TEST_TIMEOUT)
+            await asyncio.wait_for(worker.process(duplicate), ASYNC_TEST_TIMEOUT)
+            assert worker.active == {job: run["id"]} and duplicate.acked == 1
+            assert not job.done() and model.calls == 1 and first.acked == 0
+            release.set()
+            await asyncio.wait_for(job, ASYNC_TEST_TIMEOUT)
+            assert model.calls == 1 and first.acked == 1 and not worker.active
+            redelivery = delivery(run["id"])
+            await asyncio.wait_for(worker.process(redelivery), ASYNC_TEST_TIMEOUT)
+            assert model.calls == 1 and redelivery.acked == 1
+        finally:
+            release.set()
+            job.cancel()
+            await asyncio.gather(job, return_exceptions=True)
+            await service.close()
 
     asyncio.run(scenario())
-    assert repository.get(run["id"])["status"] == "succeeded"
+    result = repository.get(run["id"])
+    assert result["status"] == "succeeded" and result["llm_calls"] == 1
     assert len(ConversationRepository(database, auth).messages(run["session_id"], 100, None)) == 2
 
 
