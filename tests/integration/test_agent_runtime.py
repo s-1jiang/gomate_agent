@@ -146,7 +146,7 @@ def test_cache_pricing_and_actual_settlement_are_idempotent(client, settings):
         assert row[0] is None and row[1] == "settled"
 
 
-def test_unknown_usage_is_held_and_unknown_result_is_not_replayed(client, settings):
+def test_exhausted_unknown_retries_keep_usage_and_block_further_recovery(client, settings):
     runtime, budget, auth, _ = claimed(client.app.state.database, settings)
     asyncio.run(runtime.bind({"public": "context"}))
     model = Model(error=AppError("LLM_TIMEOUT", "test timeout", 504))
@@ -162,15 +162,12 @@ def test_unknown_usage_is_held_and_unknown_result_is_not_replayed(client, settin
     run = RunRepository(client.app.state.database, auth).get(runtime.run["id"])
     assert run["status"] == "interrupted" and run["error_code"] == "MODEL_RESULT_UNKNOWN"
     with client.app.state.database.connect() as connection:
-        row = connection.execute("SELECT state,reserved_tokens FROM model_calls").fetchone()
-        assert row[0] == "unknown" and row[1] > 0
-        assert (
-            connection.execute(
-                "SELECT tokens FROM model_accounts WHERE account_key=?", ("user:" + auth.user_id,)
-            ).fetchone()[0]
-            == row[1]
-        )
-    assert model.calls == 1
+        rows = connection.execute("SELECT state,reserved_tokens FROM model_calls").fetchall()
+        assert len(rows) == 2 and all(row[0] == "unknown" and row[1] > 0 for row in rows)
+        assert connection.execute(
+            "SELECT tokens FROM model_accounts WHERE account_key=?", ("user:" + auth.user_id,)
+        ).fetchone()[0] == sum(row[1] for row in rows)
+    assert model.calls == 2
 
 
 def test_missing_usage_with_known_result_can_reuse_output_but_keeps_debit(client, settings):

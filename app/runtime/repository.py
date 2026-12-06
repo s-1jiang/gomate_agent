@@ -8,6 +8,7 @@ from app.db.postgres import for_update, lock_resource
 from app.db.repositories import RunRepository
 from app.runtime import circuit
 from app.runtime.context import engine_version
+from app.runtime.retry import dispatched_attempts, unknown_retry_available
 
 
 def account_keys(user_id, run_id):
@@ -66,7 +67,7 @@ class RuntimeRepository:
     def begin(self, key, input_hash, node, kind):
         now = time.time()
         with self.database.connect(write=True) as connection:
-            self.active(connection)
+            run = self.active(connection)
             row = connection.execute(
                 "SELECT * FROM workflow_steps WHERE run_id=? AND node_key=?", (self.run_id, key)
             ).fetchone()
@@ -80,9 +81,16 @@ class RuntimeRepository:
                     )
                     return dict(row), True
                 if row["state"] in {"sent", "unknown"} and kind == "model":
-                    raise AppError(
-                        "MODEL_RESULT_UNKNOWN", "上次生成状态尚未确认，请重新发起需求", 409
-                    )
+                    if row["state"] == "sent" and row["owner_fence"] == self.fence:
+                        raise AppError("STEP_BUSY", "此步骤正在处理，请稍后重试", 409)
+                    if (
+                        not unknown_retry_available(connection, row, self.settings)
+                        or run["deadline"] - now
+                        < self.settings.agent_recovery_min_remaining_seconds
+                    ):
+                        raise AppError(
+                            "MODEL_RESULT_UNKNOWN", "生成结果尚未确认，已停止本次自动重试", 409
+                        )
                 if row["owner_fence"] == self.fence and row["state"] == "prepared":
                     raise AppError("STEP_BUSY", "此步骤正在处理，请稍后重试", 409)
                 step_id, attempt = row["id"], row["attempt"] + 1
@@ -112,6 +120,22 @@ class RuntimeRepository:
                     ),
                 )
             return {"id": step_id, "attempt": attempt}, False
+
+    def can_retry_model(self, step):
+        with self.database.connect(write=True) as connection:
+            run = self.active(connection)
+            row = connection.execute(
+                "SELECT * FROM workflow_steps WHERE id=? AND run_id=? AND attempt=? "
+                "AND owner_fence=?",
+                (step["id"], self.run_id, step["attempt"], self.fence),
+            ).fetchone()
+            return bool(
+                row
+                and row["state"] == "unknown"
+                and run["deadline"] - time.time()
+                >= self.settings.agent_recovery_min_remaining_seconds
+                and unknown_retry_available(connection, row, self.settings)
+            )
 
     def complete_step(self, step, output):
         with self.database.connect(write=True) as connection:
@@ -168,6 +192,18 @@ class RuntimeRepository:
         with self.database.connect(write=True, timeout=1) as connection:
             self.active(connection)
             lock_resource(connection, "gomate-model-admission")
+            current = connection.execute(
+                "SELECT * FROM workflow_steps WHERE id=? AND run_id=? AND attempt=? "
+                "AND owner_fence=? AND state='prepared'",
+                (step["id"], self.run_id, step["attempt"], self.fence),
+            ).fetchone()
+            if current is None:
+                raise AppError("CANCELLED", "此步骤已被新的执行替代", 409)
+            if (
+                dispatched_attempts(connection, step["id"], self.run_id)
+                >= 1 + settings.model_unknown_max_retries
+            ):
+                raise AppError("MODEL_RESULT_UNKNOWN", "生成结果尚未确认，已达到自动重试上限", 409)
             circuit.check(connection, settings)
             active = connection.execute(
                 "SELECT COUNT(*) FROM model_calls WHERE state IN ('reserved','sent','unknown') A"
@@ -338,7 +374,7 @@ class RuntimeRepository:
             circuit.success(connection, self.settings)
             active = self.runs._active(connection, self.run_id, self.fence, lock=False) is not None
             if active:
-                connection.execute(
+                updated = connection.execute(
                     "UPDATE workflow_steps SET state='succeeded',output_json=?,updated_at=?,"
                     "duration_ms=(?-started_at)*1000 WHERE id=? AND attempt=? AND owner_fence=?",
                     (
@@ -349,7 +385,8 @@ class RuntimeRepository:
                         step["attempt"],
                         self.fence,
                     ),
-                )
+                ).rowcount
+                active = updated == 1
         if not active:
             raise AppError("CANCELLED", "任务已取消或过期", 409)
         if overrun:

@@ -78,6 +78,27 @@ def test_followup_retains_explicit_time_provenance_from_context():
     assert result.trip.constraint_sources["time_window"].source == "context"
 
 
+@pytest.mark.parametrize(
+    "text",
+    ["大连理工大学到大连交通大学怎么玩", "从大连理工大学出发，去大连交通大学沿路玩"],
+)
+def test_origin_without_schedule_can_use_outline_and_does_not_add_an_unrequested_return(text):
+    result = normalize_plan(decision(origin_name="大连理工大学", return_to_origin=True), text)
+    assert result.trip.detail_level == "outline"
+    assert result.trip.origin_name == "大连理工大学"
+    assert result.trip.constraint_sources["origin"].strength == "hard"
+    assert not result.trip.return_to_origin
+
+
+@pytest.mark.parametrize("ending", ["结束后回大连站", "需要往返", "在出发点结束"])
+def test_colloquial_return_requirements_still_get_route_validation(ending):
+    result = normalize_plan(
+        decision(origin_name="大连站", return_to_origin=True), f"从大连站出发玩，{ending}"
+    )
+    assert result.trip.return_to_origin and result.trip.detail_level == "timed"
+    assert result.trip.constraint_sources["return_to_origin"].strength == "hard"
+
+
 def test_exact_recall_reads_immediately_previous_user_not_old_answer():
     history = [
         {"role": "user", "content": "高新万达有什么自助餐"},

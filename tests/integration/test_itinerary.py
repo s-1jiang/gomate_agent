@@ -364,7 +364,9 @@ def test_supervisor_can_send_only_itinerary_back_for_semantic_revision(
 
 
 @pytest.mark.parametrize("invalid", ["always_conflict", "forged_source", "forged_place"])
-def test_conflicting_or_unobserved_plan_never_published(client, login, itinerary_scenario, invalid):
+def test_conflicting_or_unobserved_plan_never_published(
+    client, login, itinerary_scenario, invalid, settings
+):
     setattr(itinerary_scenario, invalid, True)
     run, messages, _, _ = execute(client, login())
     assert run["status"] == "partial", run
@@ -372,7 +374,7 @@ def test_conflicting_or_unobserved_plan_never_published(client, login, itinerary
     assert result["status"] == "partial"
     assert result["itinerary"] is None and result["outline"]["candidate_only"]
     assert {p["poi_id"] for p in result["places"]} == {"A", "B"}
-    assert len(itinerary_scenario.drafts) == 3
+    assert len(itinerary_scenario.drafts) == settings.max_review_rounds + 1
     assert "FAKE" not in messages[-1]["content"] and "W999" not in messages[-1]["content"]
     assert "完整安排尚未完成" in messages[-1]["content"]
 
@@ -488,7 +490,7 @@ def test_supervisor_can_revise_mixed_plan_without_repeating_route_observations(
 
 @pytest.mark.parametrize("limit", [0, 1000])
 def test_infeasible_walk_limit_returns_specific_question_after_bounded_replanning(
-    client, login, itinerary_scenario, limit
+    client, login, itinerary_scenario, limit, settings
 ):
     scenario = itinerary_scenario
     scenario.transit_gap, scenario.walk_limit = True, limit
@@ -496,20 +498,22 @@ def test_infeasible_walk_limit_returns_specific_question_after_bounded_replannin
     result = messages[-1]["map_result"]
     assert result["status"] == "needs_clarification" and result["itinerary"] is None
     assert "湖畔公园 → 文化公园" in messages[-1]["content"]
-    assert len(scenario.drafts) == 3
+    assert len(scenario.drafts) == settings.max_review_rounds + 1
     assert all(draft["request"]["max_walking_meters"] == limit for draft in scenario.drafts)
     # An unchanged infeasible draft reuses the same absence, not paid API requests.
     assert len(scenario.routes) == (2 if limit == 0 else 3)
 
 
-def test_mixed_itinerary_still_enforces_total_walking_limit(client, login, itinerary_scenario):
+def test_mixed_itinerary_still_enforces_total_walking_limit(
+    client, login, itinerary_scenario, settings
+):
     scenario = itinerary_scenario
     scenario.transit_gap, scenario.walk_limit = True, 1500
     run, messages, _, _ = execute(client, login())
     assert run["status"] == "partial", run
     assert messages[-1]["map_result"]["itinerary"] is None
     assert "步行距离超过用户上限" in scenario.drafts[-1]["feedback"]
-    assert len(scenario.drafts) == 3 and len(scenario.routes) == 4
+    assert len(scenario.drafts) == settings.max_review_rounds + 1 and len(scenario.routes) == 4
 
 
 def test_route_service_failure_is_not_claimed_as_a_missing_route(client, login, itinerary_scenario):

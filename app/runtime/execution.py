@@ -20,6 +20,7 @@ from app.runtime.context import (
     validated_usage,
 )
 from app.runtime.repository import RuntimeRepository
+from app.runtime.retry import UNKNOWN_RETRY_ERRORS
 from app.security.prompting import protect_messages
 from app.tools.budget import delivery_reserve
 
@@ -95,7 +96,7 @@ class AgentRuntime:
 
 
 class ModelGateway:
-    """One admission path for all model roles; no implicit network retry."""
+    """Shared admission and bounded, separately accounted retries for unknown outputs."""
 
     def __init__(self, model, runtime):
         self.model, self.runtime = model, runtime
@@ -149,66 +150,84 @@ class ModelGateway:
         digest = fingerprint(payload)
         key = "model:" + node.agent + ":" + node.stage + ":" + digest
         async with runtime.locks.setdefault(key, asyncio.Lock()):
-            step, reused = await asyncio.to_thread(
-                runtime.repository.begin, key, digest, node, "model"
-            )
-            runtime.event(step, node, reused)
-            if reused:
-                return json.loads(step["output_json"])
-            call_id = None
-            usage = {}
-            was_sent = False
-
-            async def dispatched():
-                nonlocal was_sent
-                await asyncio.to_thread(runtime.repository.sent, call_id, step)
-                was_sent = True
-
-            usage_token = usage_context.set(usage)
-            dispatch_token = dispatch_context.set(dispatched)
-            output_token = output_context.set(limit)
-            try:
-                call_id = await self.reserve(step, messages, limit, budget)
-                if not getattr(self.model, "tracks_dispatch", False):
-                    await dispatched()  # Opaque/test adapters are conservatively considered sent.
-                result = await self.model.complete(messages, budget, **kwargs)
-                await asyncio.to_thread(
-                    runtime.repository.finish_model, call_id, step, validated_usage(usage), result
+            while True:
+                budget.remaining()
+                step, reused = await asyncio.to_thread(
+                    runtime.repository.begin, key, digest, node, "model"
                 )
-                return result
-            except BaseException as exc:
-                # Missing usage is held, never silently refunded. Local preflight failures are safe.
-                safe = not was_sent or (
-                    isinstance(exc, AppError)
-                    and exc.code
-                    in {
-                        "PROVIDER_NOT_CONFIGURED",
-                        "PROMPT_CONTEXT_LIMIT",
-                        "BUDGET_EXCEEDED",
-                        "DELIVERY_RESERVE",
-                        "PROMPT_BOUNDARY_ERROR",
-                        "TOKEN_BUDGET_EXCEEDED",
-                        "COST_BUDGET_EXCEEDED",
-                        "MODEL_CAPACITY",
-                        "MODEL_RATE_LIMITED",
-                    }
-                )
-                if call_id:
-                    await asyncio.to_thread(
-                        runtime.repository.settle,
-                        call_id,
-                        validated_usage(usage),
-                        safe,
-                        exc.code if isinstance(exc, AppError) else "STEP_FAILED",
+                runtime.event(step, node, reused)
+                if reused:
+                    return json.loads(step["output_json"])
+                try:
+                    return await self._attempt(step, messages, limit, budget, **kwargs)
+                except AppError as exc:
+                    if exc.code not in UNKNOWN_RETRY_ERRORS or not await asyncio.to_thread(
+                        runtime.repository.can_retry_model, step
+                    ):
+                        raise
+                    budget.remaining()
+                    logger.info(
+                        "model_unknown_retry run_id=%s step_id=%s attempt=%s",
+                        runtime.run["id"],
+                        step["id"],
+                        step["attempt"],
                     )
+                    await asyncio.sleep(0.25)
+
+    async def _attempt(self, step, messages, limit, budget, **kwargs):
+        repository = self.runtime.repository
+        call_id, usage, was_sent = None, {}, False
+
+        async def dispatched():
+            nonlocal was_sent
+            await asyncio.to_thread(repository.sent, call_id, step)
+            was_sent = True
+
+        usage_token = usage_context.set(usage)
+        dispatch_token = dispatch_context.set(dispatched)
+        output_token = output_context.set(limit)
+        try:
+            call_id = await self.reserve(step, messages, limit, budget)
+            if not getattr(self.model, "tracks_dispatch", False):
+                await dispatched()  # Opaque/test adapters are conservatively considered sent.
+            result = await self.model.complete(messages, budget, **kwargs)
+            await asyncio.to_thread(
+                repository.finish_model, call_id, step, validated_usage(usage), result
+            )
+            return result
+        except BaseException as exc:
+            # Each retry keeps its predecessor's unknown allocation and reserves a new one.
+            safe = not was_sent or (
+                isinstance(exc, AppError)
+                and exc.code
+                in {
+                    "PROVIDER_NOT_CONFIGURED",
+                    "PROMPT_CONTEXT_LIMIT",
+                    "BUDGET_EXCEEDED",
+                    "DELIVERY_RESERVE",
+                    "PROMPT_BOUNDARY_ERROR",
+                    "TOKEN_BUDGET_EXCEEDED",
+                    "COST_BUDGET_EXCEEDED",
+                    "MODEL_CAPACITY",
+                    "MODEL_RATE_LIMITED",
+                }
+            )
+            if call_id:
                 await asyncio.to_thread(
-                    runtime.repository.fail_step,
-                    step,
+                    repository.settle,
+                    call_id,
+                    validated_usage(usage),
+                    safe,
                     exc.code if isinstance(exc, AppError) else "STEP_FAILED",
-                    bool(call_id and not safe and validated_usage(usage) is None),
                 )
-                raise
-            finally:
-                usage_context.reset(usage_token)
-                dispatch_context.reset(dispatch_token)
-                output_context.reset(output_token)
+            await asyncio.to_thread(
+                repository.fail_step,
+                step,
+                exc.code if isinstance(exc, AppError) else "STEP_FAILED",
+                bool(call_id and not safe and validated_usage(usage) is None),
+            )
+            raise
+        finally:
+            usage_context.reset(usage_token)
+            dispatch_context.reset(dispatch_token)
+            output_context.reset(output_token)

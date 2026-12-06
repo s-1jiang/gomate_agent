@@ -36,6 +36,7 @@ class Scenario:
     review_count: int = 0
     map_payload: dict | None = None
     wrong_city: bool = False
+    revision_keywords: list = field(default_factory=list)
 
 
 @pytest.fixture
@@ -56,7 +57,9 @@ def map_scenario(client, settings):
             scenario.workers.append(task)
             answer = {
                 "city": "北京市" if scenario.wrong_city else task["city"],
-                "keyword": "安静咖啡馆"
+                "keyword": scenario.revision_keywords[task["task_version"] - 1]
+                if scenario.revision_keywords
+                else "安静咖啡馆"
                 if task["task_version"] > 1
                 else task["assignment"]["keyword"],
                 "limit": 5,
@@ -206,6 +209,16 @@ def test_revision_limit_returns_no_unapproved_places(client, login, map_scenario
     assert messages[-1]["map_result"]["status"] == "revision_limit"
     assert messages[-1]["map_result"]["places"] == []
     assert "B001" not in messages[-1]["content"]
+
+
+def test_default_budget_allows_recovery_beyond_two_revisions(client, login, map_scenario):
+    map_scenario.reviews = ["revise", "revise", "revise", "approve"]
+    map_scenario.revision_keywords = ["咖啡馆", "安静咖啡馆", "社区咖啡馆", "湖畔咖啡馆"]
+    run, messages, _ = perform(client, login())
+    assert run["status"] == "succeeded"
+    assert map_scenario.review_count == 4
+    assert messages[-1]["map_result"]["status"] == "approved"
+    assert messages[-1]["map_result"]["review_rounds"] == 3
 
 
 @pytest.mark.parametrize("mode,code", [("forged", "INVALID_REVIEW"), ("stale", "STALE_REVIEW")])

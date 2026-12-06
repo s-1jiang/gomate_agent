@@ -108,7 +108,46 @@ def test_parallel_recovery_queues_a_checkpointed_run_only_once(pg_database, pg_s
         )
 
 
-def test_uncertain_sent_model_call_blocks_recovery_and_retains_debit(pg_database, pg_settings):
+def test_competing_unknown_retries_claim_one_new_attempt(pg_database, pg_settings):
+    runtime, auth = active(pg_database, pg_settings, "owner")
+    node = Node("supervisor", "routing")
+    step, _ = runtime.repository.begin("model", "hash", node, "model")
+    call = runtime.repository.reserve_model(step, 100, 100)
+    runtime.repository.sent(call, step)
+    runtime.repository.settle(call)
+    runtime.repository.fail_step(step, "LLM_TIMEOUT", unknown=True)
+
+    def retry(_):
+        database = Database.from_settings(pg_settings)
+        try:
+            independent = AgentRuntime(database, auth, runtime.run, pg_settings)
+            new_step, _ = independent.repository.begin("model", "hash", node, "model")
+            new_call = independent.repository.reserve_model(new_step, 100, 100)
+            independent.repository.sent(new_call, new_step)
+            return "accepted"
+        except AppError as exc:
+            return exc.code
+        finally:
+            database.close()
+
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(retry, range(8)))
+    assert results.count("accepted") == 1 and results.count("STEP_BUSY") == 7
+    with pg_database.connect() as connection:
+        assert connection.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0] == 2
+        assert (
+            connection.execute(
+                "SELECT tokens FROM model_accounts WHERE account_key='global'"
+            ).fetchone()[0]
+            == 400
+        )
+
+
+@pytest.mark.parametrize("retries", [0, 1])
+def test_uncertain_sent_call_recovers_with_limit_and_retains_debit(
+    pg_database, pg_settings, retries
+):
+    pg_settings.model_unknown_max_retries = retries
     runtime, auth = active(pg_database, pg_settings, "owner")
     step, _ = runtime.repository.begin("model", "hash", Node("supervisor", "routing"), "model")
     call = runtime.repository.reserve_model(step, 100, 100)
@@ -117,9 +156,14 @@ def test_uncertain_sent_model_call_blocks_recovery_and_retains_debit(pg_database
         connection.execute(
             "UPDATE run_jobs SET heartbeat_at=1 WHERE run_id=?", (runtime.run["id"],)
         )
-    QueueRepository(pg_database, pg_settings).maintain(30)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        list(pool.map(lambda _: QueueRepository(pg_database, pg_settings).maintain(30), range(2)))
     run = RunRepository(pg_database, auth).get(runtime.run["id"])
-    assert run["status"] == "interrupted" and run["error_code"] == "MODEL_RESULT_UNKNOWN"
+    if retries:
+        assert run["status"] == "queued" and run["recovery_count"] == 1
+        assert run["deadline"] == runtime.run["deadline"]
+    else:
+        assert run["status"] == "interrupted" and run["error_code"] == "MODEL_RESULT_UNKNOWN"
     with pg_database.connect() as connection:
         assert (
             connection.execute("SELECT state FROM model_calls WHERE id=?", (call,)).fetchone()[0]
@@ -131,3 +175,24 @@ def test_uncertain_sent_model_call_blocks_recovery_and_retains_debit(pg_database
             ).fetchone()[0]
             == 200
         )
+    if retries:
+        restored = RunRepository(pg_database, auth).start(run["id"], "replacement")
+        replacement = AgentRuntime(pg_database, auth, restored, pg_settings)
+        new_step, _ = replacement.repository.begin(
+            "model", "hash", Node("supervisor", "routing"), "model"
+        )
+        new_call = replacement.repository.reserve_model(new_step, 100, 100)
+        replacement.repository.sent(new_call, new_step)
+        with pg_database.connect(write=True) as connection:
+            connection.execute("UPDATE run_jobs SET heartbeat_at=1 WHERE run_id=?", (run["id"],))
+        QueueRepository(pg_database, pg_settings).maintain(30)
+        stopped = RunRepository(pg_database, auth).get(run["id"])
+        assert stopped["error_code"] == "MODEL_RESULT_UNKNOWN" and stopped["recovery_count"] == 1
+        with pg_database.connect() as connection:
+            assert connection.execute("SELECT COUNT(*) FROM model_calls").fetchone()[0] == 2
+            assert (
+                connection.execute(
+                    "SELECT tokens FROM model_accounts WHERE account_key='global'"
+                ).fetchone()[0]
+                == 400
+            )

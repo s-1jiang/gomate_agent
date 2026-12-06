@@ -49,11 +49,11 @@ class Settings(BaseSettings):
     worker_stale_seconds: int = Field(default=30, ge=15, le=120)
     login_max_attempts: int = Field(default=5, ge=1)
     login_window_seconds: int = Field(default=300, ge=1)
-    run_timeout_seconds: int = Field(default=240, gt=0)
+    run_timeout_seconds: int = Field(default=600, gt=0)
     max_active_runs_per_user: int = Field(default=2, ge=1)
-    max_tool_calls_per_run: int = Field(default=32, ge=0)
-    max_external_requests_per_run: int = Field(default=48, ge=0)
-    max_llm_calls_per_run: int = Field(default=16, ge=0)
+    max_tool_calls_per_run: int = Field(default=64, ge=0)
+    max_external_requests_per_run: int = Field(default=96, ge=0)
+    max_llm_calls_per_run: int = Field(default=32, ge=0)
     tool_timeout_seconds: float = Field(default=10, gt=0)
     max_parallel_tools_per_run: int = Field(default=4, ge=1)
     llm_provider: Literal["deepseek"] = "deepseek"
@@ -61,10 +61,10 @@ class Settings(BaseSettings):
     deepseek_base_url: str = "https://api.deepseek.com"
     deepseek_model: str = "deepseek-flash"
     deepseek_thinking: Literal["disabled", "enabled"] = "disabled"
-    llm_timeout_seconds: float = Field(default=30, gt=0)
+    llm_timeout_seconds: float = Field(default=60, gt=0)
     chat_history_messages: int = Field(default=20, ge=1, le=100)
     chat_history_chars: int = Field(default=40000, ge=16000, le=160000)
-    chat_max_output_tokens: int = Field(default=4096, ge=128, le=8192)
+    chat_max_output_tokens: int = Field(default=8192, ge=128, le=8192)
     map_provider: Literal["amap"] = "amap"
     amap_web_service_key: SecretStr = SecretStr("")
     amap_js_api_key: str = ""
@@ -73,19 +73,20 @@ class Settings(BaseSettings):
     map_timeout_seconds: float = Field(default=10, gt=0, le=30)
     amap_min_interval_seconds: float = Field(default=1.1, ge=0, le=5)
     transit_walk_fallback_meters: int = Field(default=2000, ge=0, le=5000)
-    max_review_rounds: int = Field(default=2, ge=0, le=2)
+    max_review_rounds: int = Field(default=4, ge=0, le=8)
     agent_runtime_enabled: bool = True
     agent_engine_version: str = Field(default="v1", pattern=r"^[a-zA-Z0-9_.-]{1,40}$")
     agent_max_recoveries: int = Field(default=2, ge=0, le=5)
     agent_recovery_min_remaining_seconds: int = Field(default=15, ge=1, le=120)
     agent_max_research_rounds: int = Field(default=1, ge=0, le=2)
+    model_unknown_max_retries: int = Field(default=1, ge=0, le=2)
     model_global_concurrency: int = Field(default=4, ge=1, le=64)
     model_admission_wait_seconds: float = Field(default=5, ge=0, le=15)
     model_requests_per_minute: int = Field(default=120, ge=1)
     model_tokens_per_minute: int = Field(default=1000000, ge=1)
-    model_run_token_limit: int = Field(default=150000, ge=1)
-    model_user_daily_token_limit: int = Field(default=2000000, ge=1)
-    model_global_daily_token_limit: int = Field(default=10000000, ge=1)
+    model_run_token_limit: int = Field(default=500000, ge=1)
+    model_user_daily_token_limit: int = Field(default=5000000, ge=1)
+    model_global_daily_token_limit: int = Field(default=20000000, ge=1)
     model_user_daily_cost_limit: int = Field(default=0, ge=0)
     model_global_daily_cost_limit: int = Field(default=0, ge=0)
     model_input_miss_price: int = Field(default=0, ge=0)

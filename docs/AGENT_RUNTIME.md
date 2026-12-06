@@ -23,7 +23,8 @@ flowchart TD
 - 模型和只读工具按 Run、角色、阶段和输入摘要持久化。成功结果只在同一 Run 内复用；复用前仍校验用户权限、任务状态与 fencing token。
 - Worker 失联后，维护器重新入队符合条件的任务：工作流版本一致、原截止时间尚有余量、未被新任务取代、恢复次数及准入容量允许。默认最多恢复两次，截止时间和已消耗预算不重置。
 - 恢复时从入口重放控制流程，成功节点读取检查点。所有模型角色统一通过 `ModelGateway`，DeepSeek 在发送 HTTP 前提交 `sent` 标记。
-- 已发送但结果未落库的模型请求进入 `MODEL_RESULT_UNKNOWN`，不自动重发。其保守额度继续占用；已保存输出但缺少 usage 时，输出可复用，用量仍需对账。外部调用可能已计费，需要按未知状态处理。
+- 已发送但结果未落库的模型请求保留 `unknown` 账目及原预留额度。连接故障、调用超时可在当前 Worker 内重试；Worker 中断后可在恢复时补发。同一模型节点默认最多额外发送一次，发送次数从持久账本计算，跨恢复、对账均不重置。每次补发建立独立调用记录，重新通过并发、调用次数、Token/金额预算和原截止时间检查，并至少保留 `AGENT_RECOVERY_MIN_REMAINING_SECONDS` 的剩余时间。超出上限或禁止重试时停止，恢复流程记录 `MODEL_RESULT_UNKNOWN`。
+- 重试只适用于结果未知的传输失败或 Worker 中断，不重试明确的鉴权/余额/参数错误、模型拒绝、取消及过期任务。已保存输出但缺少 usage 时直接复用输出，用量仍需对账。原请求可能已计费，重试可能额外消耗额度；迟到输出受执行版本和 fencing token 保护，迟到 usage 仅结算对应调用。失联调用的在途租约也不会被提前清空，补发不能绕过共享并发限制。
 - 只读地图/网页操作在结果保存前崩溃时可以重试，可能额外消耗供应商额度；当前未接入支付、下单等有副作用工具。
 - 取消、超时、语义失败、代码/依赖版本或上下文变化均不能绕过保护继续恢复。版本由 `AGENT_ENGINE_VERSION`、应用源码、Python 和关键依赖共同生成。部署时协调更新 API 与 Worker，避免混合版本。
 - 检查点包含模型输出与检索结果，属于私有会话数据，随 Run 删除。计费账本保留用户 ID 和用量元数据，删除会话不会返还已消耗额度；长期留存/归档仍需部署方制定策略。
@@ -36,15 +37,16 @@ flowchart TD
 | --- | --- | --- |
 | `AGENT_RUNTIME_ENABLED` | `true` | 为新任务启用持久执行；执行中的任务不能通过关闭开关绕过预算 |
 | `AGENT_MAX_RECOVERIES` | `2` | 自动恢复次数上限 |
-| `AGENT_RECOVERY_MIN_REMAINING_SECONDS` | `15` | 恢复所需剩余时间 |
+| `AGENT_RECOVERY_MIN_REMAINING_SECONDS` | `15` | 恢复及未知结果重试所需剩余时间 |
+| `MODEL_UNKNOWN_MAX_RETRIES` | `1` | 每个模型节点结果未知时的额外发送次数，0 关闭，最大 2；所有尝试单独计账 |
 | `AGENT_MAX_RESEARCH_ROUNDS` | `1` | 行程阶段返回研究阶段的次数上限 |
 | `MODEL_GLOBAL_CONCURRENCY` | `4` | 所有 API/Worker 共用的模型在途租约数 |
 | `MODEL_ADMISSION_WAIT_SECONDS` | `5` | 容量或分钟限流下的最长准入等待，不发出付费请求 |
 | `MODEL_REQUESTS_PER_MINUTE` | `120` | 共享固定分钟窗口请求额度 |
 | `MODEL_TOKENS_PER_MINUTE` | `1000000` | 共享固定分钟窗口 Token 分配额度 |
-| `MODEL_RUN_TOKEN_LIMIT` | `150000` | 一个 Run 的累计 Token 额度 |
-| `MODEL_USER_DAILY_TOKEN_LIMIT` | `2000000` | 单用户 UTC 自然日额度 |
-| `MODEL_GLOBAL_DAILY_TOKEN_LIMIT` | `10000000` | 全局 UTC 自然日额度 |
+| `MODEL_RUN_TOKEN_LIMIT` | `500000` | 一个 Run 的累计 Token 额度 |
+| `MODEL_USER_DAILY_TOKEN_LIMIT` | `5000000` | 单用户 UTC 自然日额度 |
+| `MODEL_GLOBAL_DAILY_TOKEN_LIMIT` | `20000000` | 全局 UTC 自然日额度 |
 | `MODEL_CIRCUIT_ENABLED` | `true` | 按供应商地址与密钥摘要共享熔断状态 |
 | `MODEL_CIRCUIT_FAILURE_THRESHOLD` | `3` | 60 秒窗口内瞬态失败阈值 |
 | `MODEL_CIRCUIT_COOLDOWN_SECONDS` | `10` | 瞬态故障暂停秒数；鉴权/余额/配置错误暂停 60 秒 |
@@ -52,6 +54,17 @@ flowchart TD
 Token 采用“调用前预留、收到 usage 后结算”。输入使用 UTF-8 字节数加消息封装余量保守估算，输出按该阶段上限预留；结算使用供应商实际 usage。未知用量继续保留预留额度。实际用量超过预留时仍记账并停止任务。分钟额度使用固定窗口，部署容量另需压测。
 
 所有角色共用同一 Run 的工具、外部请求和模型次数上限。搜索参数生成最多使用 512 输出 Token，小型决策阶段另设上限，组合阶段保留配置的输出容量。审查请求只包含一份候选正文，返工传入反馈和必要的旧结果。
+
+复杂行程默认允许 32 次模型调用（`MAX_LLM_CALLS_PER_RUN`）、64 次工具调用
+（`MAX_TOOL_CALLS_PER_RUN`）和 96 次外部请求（`MAX_EXTERNAL_REQUESTS_PER_RUN`）。
+Run 的原始截止时间为创建后 600 秒（`RUN_TIMEOUT_SECONDS`），每次模型请求最多等待
+60 秒（`LLM_TIMEOUT_SECONDS`）；组合及普通回答最多输出 8192 Token
+（`CHAT_MAX_OUTPUT_TOKENS`），小型阶段仍按各自容量预留。
+候选与行程审查各允许额外返工 4 轮（`MAX_REVIEW_ROUNDS`，可配置 0—8），
+所有返工共享原 Run 的调用、Token 和时间预算。无进展检测仍可提前结束。
+这些参数同时存在于应用默认值、`.env.example` 与 Compose；已有部署的 `.env` 优先，
+调整后须同时重建/重启 API 与 Worker，才会对新任务生效。提高上限会扩大潜在调用费用，
+并不意味着每个任务都会消耗全部预算；用户明确的时间、范围和步行限制仍需满足。
 
 研究等可选工作额外保护交付所需的三次模型调用、30000 Token 余量和20秒时间，命中 `DELIVERY_RESERVE` 即停止增强；Token 预留在共享准入事务中检查，不修改计费余额或重置额度。位置/范围与交通策略输出最多256 Token，研究规划768，最终审查1536，其余保留配置上限。后续组合接收压缩来源，审查只接收选用地点的必要证据。
 

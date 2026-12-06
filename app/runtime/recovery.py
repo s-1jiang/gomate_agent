@@ -4,6 +4,7 @@ from app.db.postgres import for_update, lock_resource
 from app.db.repositories import now_iso
 from app.runtime.context import engine_version
 from app.runtime.repository import RuntimeRepository
+from app.runtime.retry import unknown_retry_available
 
 
 def recover_interrupted(connection, settings):
@@ -46,26 +47,32 @@ def recover_interrupted(connection, settings):
         ).fetchone()
         if not lease or lease["run_id"] != run["id"]:
             continue
+        lock_resource(connection, "gomate-model-admission")
+        # Preserve both the original allocation and its in-flight lease. A replacement
+        # must obtain its own admission; the old request may still be running upstream.
+        connection.execute(
+            "UPDATE workflow_steps SET state='unknown' WHERE run_id=? "
+            "AND kind='model' AND state='sent'",
+            (run["id"],),
+        )
+        connection.execute(
+            "UPDATE model_calls SET state='unknown',updated_at=? WHERE run_id=? AND state='sent'",
+            (now, run["id"]),
+        )
         steps = connection.execute(
             "SELECT * FROM workflow_steps WHERE run_id=?", (run["id"],)
         ).fetchall()
-        if any(step["kind"] == "model" and step["state"] in {"sent", "unknown"} for step in steps):
+        if any(
+            step["kind"] == "model"
+            and step["state"] == "unknown"
+            and not unknown_retry_available(connection, step, settings)
+            for step in steps
+        ):
             connection.execute(
                 "UPDATE runs SET error_code='MODEL_RESULT_UNKNOWN',error_message=? WHERE id=?",
-                ("上次生成状态尚未确认，请重新发起需求", run["id"]),
-            )
-            connection.execute(
-                "UPDATE workflow_steps SET state='unknown' WHERE run_id=? AND kind='mo"
-                "del' AND state='sent'",
-                (run["id"],),
-            )
-            connection.execute(
-                "UPDATE model_calls SET state='unknown',updated_at=? WHERE run_id=? AN"
-                "D state='sent'",
-                (now, run["id"]),
+                ("生成结果尚未确认，已停止本次自动重试", run["id"]),
             )
             continue
-        lock_resource(connection, "gomate-model-admission")
         for call in connection.execute(
             "SELECT * FROM model_calls WHERE run_id=? AND state='reserved'", (run["id"],)
         ).fetchall():

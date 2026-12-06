@@ -128,36 +128,39 @@ def run_case(mode):
                 )
                 children.append(replacement)
                 path = "/api/v1/runs/" + run_id
-                expected = "succeeded" if mode == "checkpoint" else "interrupted"
+                expected = "succeeded"
                 wait_until(lambda: client.get(path, headers=headers).json()["status"] == expected)
                 run = client.get(path, headers=headers).json()
                 details = client.get(path + "/execution", headers=headers).json()
-                assert Path(directory, "executions").read_text().splitlines() == ["generation"]
-                assert run["llm_calls"] == 1 and len(details["model_calls"]) == 1
+                attempts = 1 if mode == "checkpoint" else 2
+                assert (
+                    Path(directory, "executions").read_text().splitlines()
+                    == ["generation"] * attempts
+                )
+                assert run["llm_calls"] == attempts and len(details["model_calls"]) == attempts
+                assert details["recovery_count"] == 1
                 if mode == "checkpoint":
-                    assert details["recovery_count"] == 1
                     assert any(step["reuse_count"] for step in details["steps"])
                     assert details["model_calls"][0]["state"] == "settled"
-                    messages = client.get(
-                        f"/api/v1/conversations/{session}/messages", headers=headers
-                    ).json()
-                    assert messages[-1]["content"] == "RECOVERED_RESULT" and len(messages) == 2
                 else:
-                    assert (
-                        run["error_code"] == "MODEL_RESULT_UNKNOWN"
-                        and details["recovery_count"] == 0
+                    unknown = next(
+                        call for call in details["model_calls"] if call["state"] == "unknown"
                     )
-                    assert details["model_calls"][0]["state"] == "unknown"
+                    assert sum(call["state"] == "settled" for call in details["model_calls"]) == 1
                     assert (
                         client.get("/api/v1/usage/budget", headers=headers).json()[
                             "allocated_tokens"
                         ]
-                        > 0
+                        == unknown["reserved_tokens"] + 15
                     )
+                messages = client.get(
+                    f"/api/v1/conversations/{session}/messages", headers=headers
+                ).json()
+                assert messages[-1]["content"] == "RECOVERED_RESULT" and len(messages) == 2
                 print(
                     "PASS: hard worker kill "
                     + mode
-                    + "; one generation, fenced state and retained accounting",
+                    + "; bounded generation, fenced state and retained accounting",
                     flush=True,
                 )
         finally:

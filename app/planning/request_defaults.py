@@ -8,9 +8,10 @@ EXPLICIT_TIME = re.compile(
     r"[\d一二三四五六七八九十两]+点"
 )
 TRANSPORT = re.compile(r"公交|地铁|公共交通|开车|自驾|驾车|步行|走路|骑行|打车")
+RETURN_INTENT = re.compile(r"回|返|原路|闭环|(?:起点|出发点|原地)结束")
 PRECISION = re.compile(
     r"今天|明天|后天|周[一二三四五六日天末]|星期|\d+[月日号]|\d{4}-\d{1,2}-\d{1,2}|"
-    r"返[回程]|回到|出发|起点|出发点|时间表|精确|几点|每段时间|停留多久|"
+    r"返[回程]|往返|回程|回到|时间表|精确|几点|每段时间|停留多久|"
     r"[\d一二三四五六七八九十两]+\s*(?:分钟|小时)"
 )
 
@@ -25,6 +26,10 @@ def normalize_plan(decision, current_text, previous_user_texts=()):
     reset_day = bool(FULL_DAY.search(current_text) and not current_time)
     continuing = bool(re.search(r"刚才|之前|上述|原来|接着|继续|不变", current_text))
     applicable = history if not reset_day or continuing else []
+    if request.return_to_origin and not RETURN_INTENT.search(
+        "\n".join([*applicable, current_text])
+    ):
+        request = request.model_copy(update={"return_to_origin": False})
     inferred = set()  # Provenance is derived by the server, never granted by model output.
     if not TRANSPORT.search("\n".join([*previous_user_texts, current_text])):
         inferred.add("mode")
@@ -83,7 +88,7 @@ def normalize_plan(decision, current_text, previous_user_texts=()):
         "time_window": EXPLICIT_TIME,
         "mode": TRANSPORT,
         "origin": re.compile(re.escape(request.origin_name)) if request.origin_name else None,
-        "return_to_origin": re.compile(r"返回|返程|回到"),
+        "return_to_origin": RETURN_INTENT,
         "budget_fen": re.compile(r"预算|元|块|花费|费用"),
         "max_walking_meters": re.compile(r"步行|走路|走.{0,8}米"),
     }
@@ -120,7 +125,6 @@ def normalize_plan(decision, current_text, previous_user_texts=()):
     timed = bool(
         PRECISION.search(precision_text)
         or EXPLICIT_TIME.search(precision_text)
-        or request.origin_name
         or request.return_to_origin
         or request.max_walking_meters is not None
         or len(request.days) > 1

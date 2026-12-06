@@ -25,11 +25,17 @@ from app.schemas.planning import Place
 from app.security.prompting import before_request, data_message
 from app.tools.context import ToolContext
 from app.tools.map_gateway import MapToolGateway
+from app.workflows.conversation import focus_latest_exchange
 from app.workflows.itinerary import ItineraryWorkflow
 from app.workflows.locations import location_result, recover_search_scope, resolve_anchor
 
 ROUTING = """你是 GoMate 的 Supervisor。你负责分发任务、审查下属结果并决定是否要求修改。
 先识别最后一条用户消息此刻要做什么，再用历史补全指代；历史需求不等于本轮仍要重新执行。
+latest_exchange 是用户简短确认所接续的最近一轮对话，以其中 user_request 为当前目标。
+“对、好的、可以、继续”确认最近的问题或方案，不表示重启更早的推荐或要求更多店铺。
+最近一轮已换地点或主题时，旧的商场、关键词、数量和范围不再适用。
+用户已确认游玩意图后直接查询并安排；缺少出发时间、人数、返程等可选条件时采用合理安排，
+不再次追问这些可选条件，也不只给“可以查地图、提供时间后再安排”的空泛答复。
 用户重新提出“某地玩一天”时，完整一天覆盖之前“下午出发”等旧时段，缺时间按9点开始。
 只继承仍适用的地点与长期偏好；不能把历史默认值说成用户本轮明确要求。
 “知道我说的是哪个/那个地方吗”“你查的是哪家/哪里”等是地点确认，不是重新安排行程。
@@ -63,9 +69,13 @@ purpose 区分 dining 餐饮、activity 游玩、general 通用地点。
 "origin_name":"杭州东站","return_to_origin":true,"mode":"transit","party_size":2,
 "budget_fen":15000,"budget_scope":"per_person","buffer_minutes":10,
 "max_walking_meters":null,"assumptions":[],"requirements":["轻松游玩","安排午餐"]}}
-游玩需求用 plan。没有明确日期、出发地、返程或精确时刻时，trip.detail_level="outline"，
+游玩需求用 plan。没有明确日期、返程或精确时刻时，trip.detail_level="outline"，
 先给概略游玩顺序与用餐建议，不要求用户补齐参数，不强制联网研究和精确算路。
-明确日期、时间表、出发地、返程或交通硬限制时 trip.detail_level="timed"，安排精确行程。
+明确日期、时间表、返程或交通硬限制时 trip.detail_level="timed"，安排精确行程。
+只给出起点终点、问“A到B怎么玩”时可用 outline，保留起终点和顺序，先给沿途游玩安排。
+此时 tasks 应包含目的地B的本体查询，另一任务查询沿途停留点；不能只搜全城景点而漏掉B。
+requirements 明确保留从A到B、在B结束；未要求返程时 return_to_origin=false，不擅自加往返。
+未指定校区的概略游玩，可基于地图实际候选选择适合当前方向的主要校区，正文说清采用哪个校区。
 你可以补全非必要条件、选择执行深度、接受满足硬约束的结果；系统默认值不是用户硬要求。
 plan 必须显式填写 anchor_name（全城游为空），避免后续重复判断范围。
 trip.days 使用用户给定的日期和起止时间，上海时区 +08:00，最多3天。日期示例不是当前日期。
@@ -194,21 +204,26 @@ class SupervisorWorkflow:
         )
         from app.workflows.nearby import NearbyWorkflow, resume_recommendation
 
-        previous = next((item for item in previous_results or [] if item.get("places")), None)
+        prompt, request_text, request_history = focus_latest_exchange(
+            prompt, user_text or prompt[-1].content, previous_user_texts
+        )
+        # Never skip an intervening textual answer to revive an older map task.
+        # Explicit references to older topics can still be interpreted from the conversation.
+        recent_results = (previous_results or [])[:1]
+        previous = recent_results[0] if recent_results else None
         prior_state = (
             {
+                "user_request": previous_user_texts[-1] if previous_user_texts else "",
                 "city": previous.get("city"),
                 "context": previous.get("recommendation_context"),
                 "areas": [group["area"] for group in previous.get("recommendation_groups", [])],
                 "shown_places": previous["places"],
             }
-            if previous
+            if previous and previous.get("places")
             else None
         )
 
-        for index, previous in enumerate(previous_results or []):
-            if index and user_text.strip() in {"第一个", "第1个", "1", "第二个", "第2个", "2"}:
-                break
+        for previous in recent_results:
             resumed = resume_recommendation(user_text, previous)
             if resumed:
                 decision, area = resumed
@@ -289,7 +304,7 @@ class SupervisorWorkflow:
                 previous_results=previous_results,
                 knowledge_retrieved=True,
             )
-        decision = normalize_plan(decision, user_text or prompt[-1].content, previous_user_texts)
+        decision = normalize_plan(decision, request_text, request_history)
         if decision.kind == "plan" and "anchor_name" not in decision.model_fields_set:
             decision = await recover_search_scope(self.model, decision, prompt[-1].content, budget)
         recommendation_request = {
